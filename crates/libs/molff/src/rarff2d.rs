@@ -32,6 +32,13 @@ pub struct Rarff2dType { pub nfold: u32, pub r_cov: f64, pub a: f64, pub b: f64,
 pub const TYPE_SP2: Rarff2dType = Rarff2dType { nfold: 3, r_cov: 0.65, a: 1.0, b: 0.9, w: 0.3 };
 /// sp3-like tetragonal atom (2D projection).
 pub const TYPE_SP3: Rarff2dType = Rarff2dType { nfold: 4, r_cov: 0.77, a: 1.0, b: 0.9, w: 0.3 };
+/// 1-port cap atom (H): r_cov=0.35 -> C-H r0=1.0 A; single port always faces
+/// its bond direction. Needed when graphs keep explicit H (UFF pools do).
+pub const TYPE_H: Rarff2dType = Rarff2dType { nfold: 1, r_cov: 0.35, a: 1.0, b: 0.9, w: 0.4 };
+
+/// NOTE for consumers (invPPAFM FFI): these r_cov defaults give C-C target
+/// 1.30 A, while UFF-relaxed PAHs sit at ~1.42 A — calibrate via
+/// `rarff2d_set_type` (ffi_rarff2d.rs) when the FF scores UFF geometry.
 
 /// Ring entity — external annular field for ring repair (n=6 hexagon, n=5 pentagon).
 /// E = -a·B(|x_k - p_c| - R)·(1 + cos(n·(φ_k - φ_c)))/2 + a_core·pex(-b_core·(r-r0_core))²

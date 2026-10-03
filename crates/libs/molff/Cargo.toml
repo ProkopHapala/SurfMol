@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Intra-molecular forcefields: UFF, RigidSp3, NonBonded"
 
+[lib]
+crate-type = ["rlib", "cdylib"]   # cdylib -> libmolff.so for ffi_rarff2d (Python ctypes)
+
 [dependencies]
 numtypes = { workspace = true }
 numcore = { workspace = true }
