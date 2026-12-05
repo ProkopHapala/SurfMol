@@ -73,6 +73,19 @@ pub extern "C" fn rarff2d_eval(h: *mut Rarff2d, f: *mut f64, torq: *mut f64, eat
     e
 }
 
+/// Copy the pair-only part of eatom from the last eval() -> out (n,) f64.
+/// Exact insertion energy of atom i: dE/da_i = (eatom[i] + eatom_pair[i]) / a_i
+/// (pair terms are half-attributed in eatom; rod/ring terms fully attributed
+/// to the atom — all linear in a_i, so this recovers the finite-difference
+/// E(+atom_i) - E(-atom_i) without a second state eval).
+#[no_mangle]
+pub extern "C" fn rarff2d_eatom_pair(h: *mut Rarff2d, out: *mut f64) {
+    let ff = unsafe { hf(h) };
+    let n = ff.natom();
+    let o = unsafe { wr_f64(out, n) };
+    for i in 0..n { o[i] = ff.eatom_pair[i]; }
+}
+
 /// Orientations relaxed at frozen positions, then eval → E_min(φ), F = -dE_min/dpos.
 #[no_mangle]
 pub extern "C" fn rarff2d_eval_oriented(h: *mut Rarff2d, iters: i32, dt: f64, dphi: f64, f: *mut f64, eatom: *mut f64) -> f64 {
@@ -159,6 +172,37 @@ pub extern "C" fn rarff2d_set_type(h: *mut Rarff2d, i: i32, nfold: i32, r_cov: f
     ff.types[i as usize] = Rarff2dType { nfold: nfold as u32, r_cov, a, b, w };
     let m = ff.pex_m;
     ff.set_pex_m(m);                                                // refresh rcut for new radii
+}
+
+/// Batched soft-occupation setter: a (n,) f64 -> types[i].a (the amplitude
+/// multiplying every interaction of atom i). Only `a` is written — r_cov is
+/// untouched so no cutoff invalidation (no set_pex_m needed). Replaces n
+/// per-atom set_type calls for SCF occupation updates (invPPAFM hier v3).
+#[no_mangle]
+pub extern "C" fn rarff2d_set_amps(h: *mut Rarff2d, a: *const f64) {
+    let ff = unsafe { hf(h) };
+    let n = ff.natom();
+    let av = unsafe { rd_f64(a, n) };
+    for i in 0..n { ff.types[i].a = av[i]; }
+}
+
+/// Batched bond-entity replace: ends (m,4) f64 = (x1,y1,x2,y2), a (m,)
+/// per-bond amplitude (depth), shared steepness b and gate width w. One call
+/// replaces clear_bonds + m add_bond calls (invPPAFM slot-feedback path).
+#[no_mangle]
+pub extern "C" fn rarff2d_set_bonds(h: *mut Rarff2d, ends: *const f64, a: *const f64, m: i32, b: f64, w: f64) {
+    assert!(m >= 0, "rarff2d_set_bonds: m={m} < 0");
+    let ff = unsafe { hf(h) };
+    let m = m as usize;
+    if m == 0 { ff.set_bonds(Vec::new()); return; }
+    let e = unsafe { rd_f64(ends, 4 * m) };
+    let av = unsafe { rd_f64(a, m) };
+    let mut bonds = Vec::with_capacity(m);
+    for i in 0..m {
+        bonds.push(Bond2d::from_ends(Vec2d::new(e[4 * i], e[4 * i + 1]),
+                                     Vec2d::new(e[4 * i + 2], e[4 * i + 3]), av[i], b, w));
+    }
+    ff.set_bonds(bonds);
 }
 
 /// Append a ring entity (hexagon/pentagon constraint). Default site params as
@@ -265,6 +309,56 @@ pub extern "C" fn rarff2d_field_at(h: *mut Rarff2d, x: f64, y: f64, skip: i32, n
     let tp = Rarff2dType { nfold: nfold as u32, r_cov, a, b, w };
     let sk = if skip < 0 { usize::MAX } else { skip as usize };   // -1 = no atom skipped
     ff.field_at(Vec2d::new(x, y), sk, tp)
+}
+
+/// Batched field_at — a whole probe map / removal-score set in ONE FFI call.
+/// pts: (n,2) f64 positions [A]; skips: (n,) i32 (atom index to skip, <0 =
+/// none — so the same call covers the E_atom map AND per-atom E_reins).
+#[no_mangle]
+pub extern "C" fn rarff2d_field_many(h: *mut Rarff2d, pts: *const f64, skips: *const i32, n: i32,
+                                     nfold: i32, r_cov: f64, a: f64, b: f64, w: f64, out: *mut f64) {
+    let ff = unsafe { hf(h) };
+    let n = n as usize;
+    let pts = unsafe { std::slice::from_raw_parts(pts, 2 * n) };
+    let skips = unsafe { std::slice::from_raw_parts(skips, n) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    let tp = Rarff2dType { nfold: nfold as u32, r_cov, a, b, w };
+    let pv: Vec<Vec2d> = (0..n).map(|k| Vec2d::new(pts[2 * k], pts[2 * k + 1])).collect();
+    ff.field_many(&pv, skips, tp, out);
+}
+
+/// Batched probe-rod interaction energy — the whole bond-insertion map's
+/// inner eval in ONE FFI call. ends: (n,4) f64 probe rod endpoints
+/// (x0,y0,x1,y1); a/b/w probe-rod params. out[k] = probe-vs-(atoms+rings)
+/// energy = what `(set_bonds([rod]); eval()) - (clear_bonds(); eval())`
+/// computes per candidate — O(N) per probe instead of the full O(N²) re-eval
+/// the Python loop was paying (~2.5 s -> ~50 ms).
+#[no_mangle]
+pub extern "C" fn rarff2d_probe_rods(h: *mut Rarff2d, ends: *const f64, n: i32,
+                                     a: f64, b: f64, w: f64, out: *mut f64) {
+    let ff = unsafe { hf(h) };
+    let n = n as usize;
+    let ends = unsafe { std::slice::from_raw_parts(ends, 4 * n) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    for k in 0..n {
+        let bd = Bond2d::from_ends(Vec2d::new(ends[4 * k], ends[4 * k + 1]),
+                                   Vec2d::new(ends[4 * k + 2], ends[4 * k + 3]), a, b, w);
+        out[k] = ff.probe_bond_e(&bd);
+    }
+}
+
+/// Leave-one-out energies — ONE FFI call replaces N Python-side FF rebuilds.
+/// rod_ends: (nb,2) i32 atom indices per rod (caller knows incidence; Bond2d
+/// stores only geometry). out[k] = eval() of the system without atom k and
+/// its incident rods; caller computes dE_rm[k] = E_full - out[k].
+#[no_mangle]
+pub extern "C" fn rarff2d_loo(h: *mut Rarff2d, rod_ends: *const i32, nb: i32, out: *mut f64) {
+    let ff = unsafe { hf(h) };
+    let nb = nb as usize;
+    let re = unsafe { std::slice::from_raw_parts(rod_ends, 2 * nb) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, ff.natom()) };
+    let ends: Vec<(u32, u32)> = (0..nb).map(|k| (re[2 * k] as u32, re[2 * k + 1] as u32)).collect();
+    out.copy_from_slice(&ff.loo_evals(&ends));
 }
 
 /// Interaction-channel mask: bit0 atom-atom pairs, bit1 ring-atom,

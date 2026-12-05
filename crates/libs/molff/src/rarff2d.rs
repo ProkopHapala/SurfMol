@@ -270,6 +270,7 @@ pub struct Rarff2d {
     pub force: Vec<Vec2d>,   // scratch
     pub torq: Vec<f64>,      // scratch
     pub eatom: Vec<f64>,     // scratch: per-atom accumulated energy (consistency map)
+    pub eatom_pair: Vec<f64>,// scratch: pair-only part of eatom -> ∂E/∂a_i = (eatom[i]+eatom_pair[i])/a_i
     pub inv_m: Vec<f64>,     // inverse translational mass (1 = relaxation mode)
     pub inv_i: Vec<f64>,     // inverse scalar inertia
     pub rcut: f64,
@@ -354,7 +355,7 @@ impl Rarff2d {
         let rcut = pair_support_max(&types, PEXP_M);
         Self { types, pos,
             zc: vec![Vec2d::new(1.0, 0.0); n], vel: vec![Vec2d::new(0.0, 0.0); n], om: vec![0.0; n],
-            force: vec![Vec2d::new(0.0, 0.0); n], torq: vec![0.0; n], eatom: vec![0.0; n],
+            force: vec![Vec2d::new(0.0, 0.0); n], torq: vec![0.0; n], eatom: vec![0.0; n], eatom_pair: vec![0.0; n],
             inv_m: vec![1.0; n], inv_i: vec![1.0; n], rcut,
             rings: Vec::new(), ring_f: Vec::new(), ring_t: Vec::new(), ring_v: Vec::new(), ring_w: Vec::new(),
             bonds: Vec::new(), bond_f: Vec::new(), bond_t: Vec::new(), bond_fh: Vec::new(), bond_esite: Vec::new(),
@@ -382,6 +383,7 @@ impl Rarff2d {
         self.force[i].x += fx; self.force[i].y += fy;
         self.torq[i] += taui; self.torq[j] += tauj;
         self.eatom[i] += 0.5 * e_pair; self.eatom[j] += 0.5 * e_pair;
+        self.eatom_pair[i] += 0.5 * e_pair; self.eatom_pair[j] += 0.5 * e_pair;
         e_pair
     }
 
@@ -644,7 +646,7 @@ impl Rarff2d {
         assert_eq!(self.ring_f.len(), self.rings.len(), "eval: ring scratch stale — call set_rings() after modifying rings");
         assert_eq!(self.bond_f.len(), self.bonds.len(), "eval: bond scratch stale — call set_bonds() after modifying bonds");
         self.dbg_npair = 0; self.dbg_ninside = 0; self.dbg_t = [0.0; 4];
-        for i in 0..self.natom() { self.force[i].set(0.0, 0.0); self.torq[i] = 0.0; self.eatom[i] = 0.0; }
+        for i in 0..self.natom() { self.force[i].set(0.0, 0.0); self.torq[i] = 0.0; self.eatom[i] = 0.0; self.eatom_pair[i] = 0.0; }
         let nr = self.rings.len();
         for ir in 0..nr { self.ring_f[ir].set(0.0, 0.0); self.ring_t[ir] = 0.0; }
         let nb = self.bonds.len();
@@ -677,6 +679,7 @@ impl Rarff2d {
                         self.force[ib].x -= fx; self.force[ib].y -= fy;
                         self.torq[ia] += taui; self.torq[ib] += tauj;
                         self.eatom[ia] += 0.5 * ep; self.eatom[ib] += 0.5 * ep;
+                        self.eatom_pair[ia] += 0.5 * ep; self.eatom_pair[ib] += 0.5 * ep;
                         e += ep;
                     }
                 }
@@ -712,7 +715,7 @@ impl Rarff2d {
                         grid.h_f[k].x -= fx; grid.h_f[k].y -= fy; grid.h_t[k] += tauj; grid.h_e[k] += 0.5 * ep;
                     }
                     self.force[i].x += fx_i; self.force[i].y += fy_i;
-                    self.torq[i] += t_i; self.eatom[i] += e_i;
+                    self.torq[i] += t_i; self.eatom[i] += e_i; self.eatom_pair[i] += e_i;
                 }
                 if self.dbg_timing { self.dbg_t[2] += t0.elapsed().as_secs_f64(); t0 = std::time::Instant::now(); }
                 // pass 4: scatter halo contributions back — skip zero entries
@@ -721,7 +724,7 @@ impl Rarff2d {
                     if grid.h_f[k].x == 0.0 && grid.h_f[k].y == 0.0 && grid.h_t[k] == 0.0 && grid.h_e[k] == 0.0 { continue; }
                     let j = grid.h_idx[k] as usize;
                     self.force[j].x += grid.h_f[k].x; self.force[j].y += grid.h_f[k].y;
-                    self.torq[j] += grid.h_t[k]; self.eatom[j] += grid.h_e[k];
+                    self.torq[j] += grid.h_t[k]; self.eatom[j] += grid.h_e[k]; self.eatom_pair[j] += grid.h_e[k];
                 }
                 if self.dbg_timing { self.dbg_t[3] += t0.elapsed().as_secs_f64(); t0 = std::time::Instant::now(); }
             }
@@ -963,6 +966,115 @@ impl Rarff2d {
             e += rg.a_core * ec * ec;
         }
         e
+    }
+
+    /// Batched field_at — one FFI call for a whole probe map or per-atom
+    /// removal scores (skips[k] = atom to skip, <0 = none). The Python-side
+    /// per-pixel FFI loop was the overhead source; the map math itself is
+    /// O(N) per point and stays identical (exact per-point parity).
+    pub fn field_many(&self, pts: &[Vec2d], skips: &[i32], tp: Rarff2dType, out: &mut [f64]) {
+        assert_eq!(pts.len(), skips.len()); assert_eq!(pts.len(), out.len());
+        for k in 0..pts.len() {
+            let sk = if skips[k] < 0 { usize::MAX } else { skips[k] as usize };
+            out[k] = self.field_at(pts[k], sk, tp);
+        }
+    }
+
+    /// Energy-only bond_ef for a probe Bond2d (no force/torque writes).
+    /// EXACT mirror of bond_ef's energy branch — same gates/support/bond_gate.
+    pub fn bond_atom_e_probe(&self, bd: &Bond2d, i: usize) -> f64 {
+        let ti = self.types[i];
+        let b_ab = ti.b + bd.b;
+        let a_ab = ti.a * bd.a;
+        let nsup = (1u64 << self.pex_m) as f64;
+        let rmax = bd.half + nsup / b_ab;
+        let d = self.pos[i] - bd.pos;
+        let r2 = d.norm2();
+        if r2 > rmax * rmax || r2 < 1e-12 { return 0.0; }
+        let r = r2.sqrt();
+        let hij = d * (1.0 / r);
+        let (e, _dedx) = pex(-b_ab * (r - bd.half), self.pex_m);
+        let zi = self.zc[i];
+        let ci = cmul(hij, Vec2d::new(-zi.x, zi.y));          // Δ_i = θ + π − φ_i
+        let cb = cmul(hij, cconj(bd.zc));                     // Δ_b = θ − φ_b
+        let (si, cci) = phase_half(ci, ti.nfold);
+        let (sb, ccb) = phase_half(cb, 2);
+        let (mut gi, _dgi) = gate_cs(ti.nfold, ti.w, si, cci);
+        let (mut gb, _dgb) = gate_cs(2, bd.w, sb, ccb);
+        if self.bond_gate & 1 == 0 { gi = 1.0; }
+        if self.bond_gate & 2 == 0 { gb = 1.0; }
+        a_ab * (e * e - 2.0 * e * gi * gb)
+    }
+
+    /// Energy-only bond_ring_ef for a probe Bond2d (endpoint site+core terms).
+    pub fn bond_ring_e_probe(&self, bd: &Bond2d, rg: &Ring2d) -> f64 {
+        let nsup = (1u64 << self.pex_m) as f64;
+        let rmax = if rg.a_core != 0.0 { (rg.r0_core + nsup / rg.b_core).max(rg.radius + rg.h) } else { rg.radius + rg.h };
+        let mut e_tot = 0.0;
+        for k in 0..2 {
+            let s = if k == 0 { -1.0 } else { 1.0 };
+            let ek = bd.pos + bd.zc * (s * bd.half);
+            let d = ek - rg.pos;
+            let r2 = d.norm2();
+            if r2 > rmax * rmax || r2 < 1e-12 { continue; }
+            let r = r2.sqrt();
+            let mut e = 0.0f64;
+            if rg.a_core != 0.0 {
+                let (ec, _) = pex(-rg.b_core * (r - rg.r0_core), self.pex_m);
+                if ec > 0.0 { e += rg.a_core * ec * ec; }
+            }
+            let (bb, _db) = bump(r - rg.radius, rg.h);
+            if bb != 0.0 {
+                let phi_c = rg.zc.y.atan2(rg.zc.x);
+                let dl = d.y.atan2(d.x) - phi_c;
+                e += -rg.a * bb * 0.5 * (1.0 + (rg.nfold as f64 * dl).cos());
+            } else if e == 0.0 { continue; }
+            e_tot += e;
+        }
+        e_tot
+    }
+
+    /// Total interaction energy of a probe Bond2d = the
+    /// `(set_bonds([probe]); eval()) − (clear_bonds(); eval())` difference the
+    /// Python insertion-map script computes per candidate cell — but O(N) per
+    /// probe instead of a full O(N²) re-eval (that was the real 2.5 s cost,
+    /// not the FFI boundary). Probe-vs-atoms + probe-vs-rings only; there are
+    /// no other rods by construction (set_bonds replaced them).
+    pub fn probe_bond_e(&self, bd: &Bond2d) -> f64 {
+        let mut e = 0.0;
+        if self.inter.bond_atom { for i in 0..self.natom() { e += self.bond_atom_e_probe(bd, i); } }
+        if self.inter.ring_bond { for rg in &self.rings { e += self.bond_ring_e_probe(bd, rg); } }
+        e
+    }
+
+    /// Leave-one-out energies: out[k] = eval() of the system WITHOUT atom k
+    /// and its incident rods (rod end-index == k). One call replaces the N
+    /// Python-side FFI-object rebuilds (~1-2 s/scene -> ~ms). Grid skipped —
+    /// all-pairs is already fast at ~150 atoms.
+    pub fn loo_evals(&self, rod_ends: &[(u32, u32)]) -> Vec<f64> {
+        assert_eq!(rod_ends.len(), self.bonds.len(),
+                   "loo_evals: {} rod_ends vs {} bonds", rod_ends.len(), self.bonds.len());
+        let mut out = Vec::with_capacity(self.natom());
+        for k in 0..self.natom() {
+            let keep: Vec<usize> = (0..self.natom()).filter(|&i| i != k).collect();
+            let mut ff = Rarff2d::new(keep.iter().map(|&i| self.types[i]).collect(),
+                                      keep.iter().map(|&i| self.pos[i]).collect());
+            // zc_to_nearest on the REDUCED system (matches the Python-side
+            // convention: atom aims at its nearest neighbor; (1,0) if none).
+            for i in 0..ff.natom() {
+                let (mut jb, mut db) = (usize::MAX, f64::MAX);
+                for j in 0..ff.natom() { if j == i { continue; } let d2 = (ff.pos[j] - ff.pos[i]).norm2(); if d2 < db { db = d2; jb = j; } }
+                ff.zc[i] = if jb == usize::MAX || db < 1e-12 { Vec2d::new(1.0, 0.0) } else { (ff.pos[jb] - ff.pos[i]) * (1.0 / db.sqrt()) };
+            }
+            ff.set_pex_m(self.pex_m);                          // recomputes rcut
+            ff.inter = self.inter; ff.bond_gate = self.bond_gate; ff.arena = self.arena;
+            ff.set_bonds(self.bonds.iter().zip(rod_ends)
+                         .filter(|(_, &(a, b))| a as usize != k && b as usize != k)
+                         .map(|(bd, _)| *bd).collect());
+            ff.set_rings(self.rings.clone());
+            out.push(ff.eval());
+        }
+        out
     }
 
     /// Relax by damped MD until force+torque < tol or nsteps exhausted.
