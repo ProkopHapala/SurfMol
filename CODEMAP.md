@@ -305,6 +305,8 @@ Ported from FireCore / SPAMMM. See `opencl/README.md` and `doc/topical_audit/gri
 | `common.cl` | — | Shared types/macros/helpers (concatenated FIRST before SPAMMM modular kernels) | SPAMMM |
 | `Forces.cl` | — | Inline pairwise potentials (`getLJQH`, `getMorseQH`, `getCoulomb`) | SPAMMM |
 | `RRsp3.cl` | — | RAFF/RRsp3 rigid-atom forcefield kernels | FireCore |
+| `rot_solvers.cl` | 11 KB | Candidate per-atom rotation solvers for benchmarking (not wired); compiled after `RRsp3.cl` by `scripts/bench_raff_gpu.py`. See `doc/topical_audit/rigid_atom_gpu.md` | SurfMol |
+| `raff_replica.cl` | 21 KB | Experimental whole-replica-in-one-workgroup MD/relaxation kernel (not wired); ports, ports + pi-pi, MMFFsp3 or UFF (`BOND`); driver `scripts/bench_replica_md.py`, UFF parameters from `crates/libs/molff/src/bin/dump_uff.rs`. See `notes/reports/2026-12-22_replica_md_benchmark.md`, `2026-12-22_ports_vs_mmffsp3.md` | SurfMol |
 | `relax_multi.cl` | 284 KB | Unified multi-system force eval + bucket neighbor search | FireCore |
 | `relax_multi_mini.cl` | 186 KB | Minimal variant of relax_multi | FireCore |
 | `Rigid.cl` | 17 KB | Rigid body dynamics kernels | FireCore/SPAMMM |

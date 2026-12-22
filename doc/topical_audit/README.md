@@ -41,6 +41,8 @@ When implementing or debugging a topic (e.g. "UFF bond evaluation", "AABB collis
 
 - **`rarff2d.md`** — RARFF-2D cross-implementation map: rod-free orientation-gated reactive pair potential (gated Morse + ring entities + polynomial exp), repair/assembly demos, interactive viewer. Notes gate phase pitfalls, open issues (w tuning, mutual-gate verification, 1 A grid acceleration). **Populated 2026-10-03.**
 
+- **`rigid_atom_gpu.md`** — Measured audit of the RRsp3 GPU kernels: local-memory preload and ghost atoms, AABB broad-phase cost, rotation solvers (accuracy and speed), f32 precision, list of defects. **Populated 2026-12-22.**
+
 ## Status
 
 Seven topics populated (`uff`, `graph_algorithms`, `spatial_acceleration`, `raff`, `multigrid`, `gridff_faf`, `rarff2d`). Remaining topics are placeholders — populate per topic as implementations are ported. Cross-reference `Import_other_Repos.md` for source locations in reference repos.

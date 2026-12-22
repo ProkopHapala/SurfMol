@@ -10,6 +10,8 @@ timestamp: 2026-09-28
 
 ## Summary
 
+> **2026-12-22:** the massless GPU kernels (`Substep`, `Shapematch`, `Eigen`) do not relax xylitol, and the memoryless CPU↔GPU parity listed below does not detect it. See [`rigid_atom_gpu.md`](rigid_atom_gpu.md) §3.
+
 The port-based rigid-atom forcefield (RAFF) models each atom as a rigid body with 1–4 "ports" — body-frame attachment points for bonded neighbors. The port tip position `tip_i = x_i + R_i · (l0 · a_α)` is rotated by the atom's quaternion `q_i`. A harmonic spring between `tip_i` and the neighbor position `x_j` drives both translation and rotation. This replaces explicit angle/dihedral terms with a single port-spring energy, making the forcefield naturally suited to rigid-body dynamics and GPU parallelization.
 
 ## Design axes (4 independent branches)
