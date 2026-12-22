@@ -516,6 +516,15 @@ impl Uff {
         let q43 = self.hneigh.as_slice()[ngs[2] as usize]; // kl
         let n123 = Vec3d::cross(q12.f(), q32.f());
         let n234 = Vec3d::cross(q43.f(), q32.f());
+        let par = self.dih_params.as_slice()[id];
+        let i0 = (id as i32) * 4 + self.i0dih;
+        // V=0 (sp/H central bond) or degenerate collinear bond triple (e.g.
+        // ethynyl C#C-C): torsion undefined -> zero energy AND zero force slots
+        // (fint persists across evals; stale slots would leak into fapos).
+        if par[0] == 0.0 || n123.norm2() < 1e-12 || n234.norm2() < 1e-12 {
+            for s in 0..4 { self.fint.as_mut_slice()[i0 as usize + s] = VEC3_ZERO; }
+            return 0.0;
+        }
         let il2_123 = 1.0 / n123.norm2();
         let il2_234 = 1.0 / n234.norm2();
         let inv_n12 = (il2_123 * il2_234).sqrt();
@@ -524,7 +533,6 @@ impl Uff {
             -n123.dot(q43.f()) * inv_n12,
         );
         let mut csn = cs;
-        let par = self.dih_params.as_slice()[id];
         let n = par[2] as i32;
         for _ in 1..n { csn.mul_cmplx(cs); }
         let ee = par[0] * (1.0 + par[1] * csn.x);
@@ -535,7 +543,6 @@ impl Uff {
         let c432 = q32.f().dot(q43.f()) * (q32.w / q43.w);
         let fp3 = Vec3d::set_lincomb(-c123, fp1, -c432 - 1.0, fp4);
         let fp2 = Vec3d::set_lincomb(c123 - 1.0, fp1, c432, fp4);
-        let i0 = (id as i32) * 4 + self.i0dih;
         let fint = self.fint.as_mut_slice();
         fint[i0 as usize] = fp1;
         fint[i0 as usize + 1] = fp2;
@@ -553,6 +560,11 @@ impl Uff {
         let q31 = self.hneigh.as_slice()[ngs[1] as usize]; // ki
         let q41 = self.hneigh.as_slice()[ngs[2] as usize]; // li
         let mut n123 = Vec3d::cross(q21.f(), q31.f());
+        if n123.norm2() < 1e-12 {                          // degenerate: collinear neighbors of trigonal center
+            let i0 = (ii as i32) * 4 + self.i0inv;
+            for s in 0..4 { self.fint.as_mut_slice()[i0 as usize + s] = VEC3_ZERO; }
+            return 0.0;
+        }
         let il123 = 1.0 / n123.normalize();
         let s = -n123.dot(q41.f());
         let c = (1.0 - s * s + 1e-14).sqrt();
