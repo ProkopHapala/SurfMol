@@ -290,7 +290,7 @@ __kernel void evalBondsAndHNeigh_UFF(
 
         ftot += fi;
         float E_contrib = (E - Enb) * 0.5f; // Energy contribution per atom
-        E_b += (E - Enb); // Accumulate total bond energy for atom ia
+        E_b += E_contrib; // half share: each bond is met from both its atoms, the sum over atoms is the total energy
 
         // this is not done in UFF.cl assembleAtomForce, so I don't see why should we do it here. Keep it simple !!!
         // // Store bond recoil forces into fint
@@ -404,7 +404,7 @@ __kernel void evalAngles_UFF(
         float2 csn = cs; // will hold cos(n*theta), sin(n*theta)
 
         // Start with coefficients
-        float Eloc = c0;
+        float Eloc = c0 + c1 * c;
         float fmag = c1;
 
         // n=2 term

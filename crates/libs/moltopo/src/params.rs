@@ -606,22 +606,6 @@ pub fn get_reqh(params: &Params, atype_name: &str) -> [f64; 4] {
 /// 1 kcal/mol in eV. Used by UFF dihedral/inversion parameter assignment.
 pub const KCAL_TO_EV: f64 = 4.1840 / 60.2214076 / 1.602176634;
 
-/// Determine bond order from assigned UFF atom type hybridization suffix.
-/// Ported from FireCore UFFbuilder type assignment logic:
-///   - sp1 (_1) atoms → triple bond (BO=3)
-///   - sp2 (_2) atoms → double bond (BO=2), but ONLY if the other atom is also _2
-///   - aromatic (_R) atoms → single bond (BO=1) — UFF treats aromatic bonds as single
-///   - H_ → always single bond
-/// Note: FireCore sets bond order explicitly during type assignment, not by suffix inference.
-/// This function approximates that logic: _R is aromatic (BO=1), _2 is true double bond.
-pub fn bond_order_from_types(ta: &str, tb: &str) -> f64 {
-    let is_sp1 = |t: &str| t.ends_with("_1");
-    let is_double = |t: &str| t.ends_with("_2"); // true sp2 double bond, NOT aromatic _R
-    if is_sp1(ta) || is_sp1(tb) { 3.0 }
-    else if is_double(ta) && is_double(tb) { 2.0 }
-    else { 1.0 } // aromatic _R, sp3, H, etc. → single bond
-}
-
 /// UFF bond length from atom type radii and element electronegativities.
 /// Ported from FireCore UFFbuilder.h:1043 assignUFFparams_calcrij.
 pub fn uff_bond_length(ti: &AtomType, tj: &AtomType, ei: &ElementType, ej: &ElementType, bo: f64) -> f64 {

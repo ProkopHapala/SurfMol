@@ -43,7 +43,7 @@ The canonical pipeline (ported from FireCore `UFFbuilder.h:assignUFFparams`):
 
 ### Key formulas
 
-**Bond length:** `l0 = r_i + r_j + r_bo - 0.08·|χi-χj|` where `r_bo` depends on bond order (0.0 for single, 0.21 for double, 0.44 for triple, **0.0 for aromatic**), `χ` is electronegativity correction.
+**Bond length:** `l0 = r_i + r_j + r_BO − r_EN`, `r_BO = −0.1332·(r_i + r_j)·ln(BO)`, `r_EN` is the electronegativity correction (`uff_bond_length`).
 
 **Bond stiffness:** `k = 0.5·28.8·Qi·Qj/l0³` (eV/Å²), where `Qi` is the UFF tabulated bond force parameter.
 
@@ -62,9 +62,25 @@ The canonical pipeline (ported from FireCore `UFFbuilder.h:assignUFFparams`):
 - Carbonyl C: `K=50` kcal/mol
 - sp³: `K=0` (no inversion)
 
-### Bond order for aromatic bonds
+### Bond orders
 
-**Critical:** Aromatic `C_R–C_R` bonds use bond order **1.0**, not 1.5 or 2.0. This matches FireCore. Using bond order 2.0 produces l0=1.254 Å (vs. correct 1.458 Å), causing ~3.8 eV compressive strain in pentacene — enough to buckle the molecule out of plane.
+Orders come from `moltopo::assign_uff::uff_bond_orders`, which uses atom types and topology (rings, neighbours), because types alone cannot tell C=C from an aromatic bond. The rules follow FireCore `UFFbuilder.h:assignUFFtypes_*`, simplified; they are heuristics, not a Kekulé solver.
+
+| order | bonds |
+|---|---|
+| 3 | C≡C, C≡N, CO; alternating with 1 in polyynes |
+| 2 | C=O, isolated C=C, C=N, N=N; cumulenes (allene, CO2) |
+| 1.5 | sp² atoms in a ring; N with 3 neighbours in a ring; nitro N–O; conjugated chains |
+| 1.41 | C–N of amides, and of amino groups on sp² carbon |
+| 1 | everything else: all bonds to H and sp³ atoms, ring–substituent, C–C next to C=O |
+
+Aromatic C–C has l0 = 1.379 Å, C=O 1.217 Å. The order also enters the bond and angle stiffness and the torsion barrier (factor 1 + 4.18·ln 1.5 = 2.7 for 1.5). N with 3 neighbours beside an sp² carbon is typed `N_R` (planar). `moltopo/tests/uff_bond_orders.rs` checks typical groups and compares lengths with `data/xyz`.
+
+Until 2026-12-25 orders were guessed from type suffixes: aromatic bonds and C=O had 1, and every bond of an sp carbon had 3 (C–H 0.90 Å). UFF results for such molecules from before that date are not comparable.
+
+### Hydrogen bonds: known limitation
+
+With UFF types the H-bond term of `NonBondedFF` is inactive (`H_` has Hb = 0) and `N_R` has the wrong sign for an acceptor, so H-bonds relax to about 3.5 Å between heavy atoms and are too weak. Left open on purpose: Paolo Nicoliny's H-bond correction from FireCore will be ported instead. CPU non-bonded results from before 2026-12-25 had LJ about 400× too weak. See [`/notes/reports/2026-12-25_hbond_length_debug.md`](/notes/reports/2026-12-25_hbond_length_debug.md).
 
 ## Topology enumeration
 
@@ -88,8 +104,9 @@ The canonical pipeline (ported from FireCore `UFFbuilder.h:assignUFFparams`):
 
 | Test | Reference | Tolerance | Status |
 |------|-----------|-----------|--------|
-| Pentacene planar energy | FireCore | — | ✅ E_bond=3.83, E_angle=0.01, E_dih=0, E_inv=0 |
-| Pentacene out-of-plane force | Physical (restoring force) | sign check | ✅ Fz=-11.7 eV/Å for 0.5 Å displacement |
+| Pentacene planar energy | FireCore | — | ✅ E_bond=0.11, E_angle=0.01, E_dih=0, E_inv=0 |
+| Forces = −dE/dx for each term, bonded and non-bonded | finite differences | 1e-6 | ✅ `surfmol/tests/uff_benzene.rs`; on 2026-12-25 it uncovered bond and non-bonded energies counted twice and a missing `c1·cosθ` in the angle energy (forces were right), in Rust and in `UFF.cl` |
+| Pentacene out-of-plane force | Physical (restoring force) | sign check | ✅ Fz=-16.6 eV/Å for 0.5 Å displacement |
 | Pentacene pyramidalization relaxation | Physical (returns to planar) | z_rms < 0.05 | ✅ z_rms 0.05→0.012 in 177 FIRE steps |
 | Pentacene bend relaxation | Physical (reduces bend) | z_rms reduced | ✅ z_rms 0.15→0.11 (partial — UFF dihedral multi-well) |
 | Xylitol bond relaxation | `set_dummy_params` baseline | convergence | ✅ converges with bond-only params |

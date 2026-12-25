@@ -107,11 +107,9 @@ fn pentacene_uff_full_stiffness() {
 
     // --- Check 2: relaxation with FIRE ---
     // The input pentacene.xyz has DFT-optimized bond lengths (~1.4 Å) but UFF predicts
-    // l0=1.458 Å for aromatic C-C. This 4% compression means E_bond=3.83 eV at planar
-    // geometry — larger than the total inversion barrier (~1.9 eV). A compressed sheet
-    // buckles out of plane (classical buckling instability), which is correct UFF physics.
+    // l0=1.379 Å for aromatic C-C (bond order 1.5), E_bond=0.11 eV at the planar geometry.
     //
-    // To test inversion stiffness in isolation, we must first relieve bond strain by
+    // To test inversion stiffness in isolation, we first relieve the bond strain by
     // relaxing in-plane (with inversions disabled), then add out-of-plane distortion
     // and verify it relaxes back to planarity.
 

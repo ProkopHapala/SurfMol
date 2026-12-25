@@ -176,7 +176,7 @@ impl NonBondedFF {
         let ir2 = 1.0 / r2;
         let u2 = reqh[0] * reqh[0] * ir2;
         let u6 = u2 * u2 * u2;
-        let e_vdw = reqh[1] * reqh[1]; // reqh[1] is sqrt(EvdW)
+        let e_vdw = reqh[1]; // already eps_ij = sqrt(E_i)*sqrt(E_j) from combine_req, as in FireCore Forces.h:getLJQH; until 2026-12-25 it was squared here, LJ was ~400x too weak
         let vdw = u6 * e_vdw;
         let h = u6 * u6 * if reqh[3] < 0.0 { reqh[3] * e_vdw } else { 0.0 };
         let e = e_coul + (u6 - 2.0) * vdw + h;
@@ -224,7 +224,7 @@ impl NonBondedFF {
             e += eij;
             fi.add(fij);
         }
-        e
+        0.5 * e // half share: each pair is met from both its atoms (FireCore NBFF.h:evalLJQs_atom_omp)
     }
 
     /// Evaluate all non-bonded interactions (no PBC), accumulating into fapos.
@@ -246,8 +246,6 @@ impl NonBondedFF {
     /// Only atom pairs whose cluster AABBs overlap (expanded by `bp.rcut`) are evaluated.
     /// Within each overlapping cluster pair, all atom pairs are checked (with exclusion + cutoff).
     /// Must produce **identical** forces/energy as `eval` — this is just a culling optimization.
-    /// Note: `eval` evaluates each pair from both directions (i→j and j→i), double-counting energy.
-    /// This implementation counts each pair once and doubles the energy to match `eval`'s convention.
     pub fn eval_broad(&mut self, fapos: &mut [Vec3d], apos: &[Vec3d], bp: &BroadPhase) -> f64 {
         assert_eq!(fapos.len(), self.natoms, "eval_broad: fapos length mismatch");
         assert_eq!(apos.len(), self.natoms, "eval_broad: apos length mismatch");
@@ -270,17 +268,14 @@ impl NonBondedFF {
                 let mut jex = excl[iex];
                 let mut fi = VEC3_ZERO;
                 for ja in (ia+1)..i1 {
-                    if jex != -1 {
-                        if iex < iex_end && jex < ja as i32 { iex += 1; }
-                        jex = excl[iex];
-                    }
+                    while iex < iex_end && jex != -1 && jex < ja as i32 { iex += 1; jex = excl[iex]; } // several steps: ja does not start from 0
                     if jex == ja as i32 { continue; }
                     let dp = Vec3d::set_sub(apos[ja], pi);
                     if dp.norm2() > rcut2 { continue; }
                     let reqij = Self::combine_req(reqs[ja], reqi);
                     let (eij, mut fij) = Self::get_ljqh(dp, reqij, r2damp);
                     if self.b_clamp_nonbonded { Self::clamp_force_vec(&mut fij, f2max); }
-                    etot += 2.0 * eij;  // ×2 to match eval's double-counted convention
+                    etot += eij;
                     fi.add(fij);
                     fapos[ja].sub(fij);  // Newton's 3rd law
                 }
@@ -303,17 +298,14 @@ impl NonBondedFF {
                 let mut jex = excl[iex];
                 let mut fi = VEC3_ZERO;
                 for ja in j0..j1 {
-                    if jex != -1 {
-                        if iex < iex_end && jex < ja as i32 { iex += 1; }
-                        jex = excl[iex];
-                    }
+                    while iex < iex_end && jex != -1 && jex < ja as i32 { iex += 1; jex = excl[iex]; } // several steps: ja does not start from 0
                     if jex == ja as i32 { continue; }
                     let dp = Vec3d::set_sub(apos[ja], pi);
                     if dp.norm2() > rcut2 { continue; }
                     let reqij = Self::combine_req(reqs[ja], reqi);
                     let (eij, mut fij) = Self::get_ljqh(dp, reqij, r2damp);
                     if self.b_clamp_nonbonded { Self::clamp_force_vec(&mut fij, f2max); }
-                    etot += 2.0 * eij;  // ×2 to match eval's double-counted convention
+                    etot += eij;
                     fi.add(fij);
                     fapos[ja].sub(fij);  // Newton's 3rd law
                 }
@@ -405,7 +397,7 @@ impl NonBondedFF {
                     let dp = Vec3d::set_add(dp0, shifts[ipbc]);
                     let (eij, mut fij) = Self::get_ljqh(dp, reqij, r2damp);
                     if self.b_clamp_nonbonded { Self::clamp_force_vec(&mut fij, f2max); }
-                    etot += eij;
+                    etot += 0.5 * eij; // half share: each pair is met from both its atoms
                     fx += fij.x;
                     fy += fij.y;
                     fz += fij.z;

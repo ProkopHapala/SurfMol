@@ -18,7 +18,7 @@ Static molecular topology and forcefield parameter management. This is the **sin
 
 - **`params.rs`** — `Params`: loads forcefield parameters from `.dat` files (ElementTypes, AtomTypes, BondTypes, AngleTypes, DihedralTypes). `ElementType` includes covalent/vdW radii, UFF charges, QEq parameters, packed u32 color (0xRRGGBB). `AtomType` includes UFF and MMFF parameters. Lookup via HashMaps with wildcard matching: `get_bond_param(a, b, order)` uses sorted key for order-independence; `get_angle_param(a, b, c)` matches both (a,b,c) and (c,b,a); `get_dihedral_param` supports `*` and element-prefix wildcards. Also implements UFF formulas: `uff_bond_length` (bond order + electronegativity correction), `uff_bond_k`, `uff_angle_sp3/sp2/sp1` (Fourier coefficients), `get_reqh` returns `[r_vdw, sqrt(e_vdw), q_base, h_b]`. These formulas are consumed by `molff::uff::Uff::setup_params` (via `surfmol::MolWorld::setup_uff_params`) to fill all four UFF parameter arrays — see [`/userguide/uff_spff.md`](/userguide/uff_spff.md).
 
-- **`assign_uff.rs`** — `assign_uff_types(elems, neighs)`: assigns UFF atom types from topology neighbor list and octet-rule hybridization. Special cases: H always "H_", nitro groups (N with 2 O neighbors → N_R/O_R with bond order 2), carbonyl O (O_2), alkyne C (C_1 with triple bond orders). General case maps hybridization to suffix: sp3→_3, sp2→_R (C/N/O) or _2, sp→_1. Falls back to unprefixed element name if suffixed type doesn't exist. The returned type strings are consumed by `molff::uff::Uff::setup_params` to select per-term parameters.
+- **`assign_uff.rs`** — `assign_uff_types(elems, neighs)`: assigns UFF atom types from topology neighbor list and octet-rule hybridization. Special cases: H always "H_", nitro groups (N with 2 O neighbors → N_R/O_R with bond order 2), carbonyl O (O_2), alkyne C (C_1 with triple bond orders). General case maps hybridization to suffix: sp3→_3, sp2→_R (C/N/O) or _2, sp→_1. N with 3 neighbors beside an sp2 carbon (amide, pyrrole, aniline) → N_R. `uff_bond_orders(types, neighs)`: bond orders 1, 1.41, 1.5, 2, 3 from types and topology (rings via `pgraph::bridges`). Falls back to unprefixed element name if suffixed type doesn't exist. The returned type strings are consumed by `molff::uff::Uff::setup_params` to select per-term parameters.
 
 - **`molecular.rs`** — `Atoms` (static data: 64-byte-aligned `apos`, `neighs`, `neigh_bs`) and `DynamicAtoms` (adds `fapos`, `vapos` for MD). `make_neigh_bs` builds dual neighbor lists: `neighs[ia]` = atom indices, `neigh_bs[ia]` = bond indices — enables direct bond parameter lookup without searching. Uses `split_at_mut` for safe simultaneous mutable borrowing of two array elements. `move_atom_md` implements velocity Verlet with force clamping (`flim`) and damping; returns `(v·f, v·v, f·f)` for convergence checks. `run_md` takes a force-evaluation closure, decoupling the integrator from any specific forcefield.
 
@@ -38,7 +38,7 @@ Static molecular topology and forcefield parameter management. This is the **sin
 ## What does NOT belong here
 
 - Forcefield energy/force evaluation → `molff` / `surfff`
-- Rendering → `molrender`
+- Rendering → slimgl, `molgui`
 - Math primitives → `numcore`
 - MD orchestration (multi-forcefield coordination) → `surfmol`
 

@@ -98,7 +98,8 @@ class System:
         if s.bond: s.extra = [cl.Buffer(ctx, RW, hostbuf=np.ascontiguousarray(a, 'f4')) for a in (ap, np.where(s.neigh < s.nn, s.Kpp, 0) * on)]
     def uff_dump(s):                      # topology, index lists, parameters from the production Rust code (crates/libs/molff, bin dump_uff), cached
         import subprocess; fi = os.path.join(OUT, f'uff_{s.base}.in'); fo = fi[:-2] + 'txt'; i, j = np.nonzero(np.triu(s.A)); txt = f'{s.n} {len(i)}\n{",".join(s.el)}\n' + ''.join('%.8f %.8f %.8f\n' % tuple(x) for x in s.X) + ''.join(f'{a} {b}\n' for a, b in zip(i, j))
-        if not (os.path.exists(fo) and os.path.exists(fi) and open(fi).read() == txt):
+        src = [os.path.join(ROOT, p) for p in ('crates/libs/molff/src/uff.rs', 'crates/libs/moltopo/src/params.rs', 'crates/libs/moltopo/src/assign_uff.rs', 'data/ElementTypes.dat', 'data/AtomTypes.dat')]   # the cache is older than the code or tables: parameters may have changed
+        if not (os.path.exists(fo) and os.path.exists(fi) and open(fi).read() == txt and os.path.getmtime(fo) > max(map(os.path.getmtime, src))):
             with open(fi, 'w') as f: f.write(txt)
             r = subprocess.run(['cargo', 'run', '-q', '--release', '-p', 'molff', '--bin', 'dump_uff', '--', fi, os.path.join(ROOT, 'data')], cwd=ROOT, capture_output=True, text=True); assert r.returncode == 0, f'uff_dump({s.base}): {r.stderr[-2000:]}'
             with open(fo, 'w') as f: f.write(r.stdout)
@@ -118,12 +119,12 @@ class System:
         pad = lambda a, w, t: np.concatenate([np.pad(a, ((0, 0), (0, w - a.shape[1]))), np.zeros((1, w))]).astype(t); bf = lambda a: cl.Buffer(ctx, RW, hostbuf=np.ascontiguousarray(a))
         s.extra = [bf(a) for a in (U['neighs'], U['neighBs'], pad(U['bonPar'], 2, 'f4'), pad(U['angNgs'], 2, 'i4'), pad(U['angPar'][:, 1:], 4, 'f4'), pad(U['angPar'][:, :1], 1, 'f4'), pad(U['dihNgs'], 4, 'i4'), pad(U['dihPar'], 4, 'f4'), pad(U['invNgs'], 4, 'i4'), pad(U['invPar'], 4, 'f4'), I0, N, J)]
         s.Kii = np.zeros(s.wg); [np.add.at(s.Kii, [i], 2 * U['bonPar'][b, 0]) for i in range(s.n) for b in U['neighBs'][i] if b >= 0]; s.shared[5] = cl.Buffer(ctx, RW, hostbuf=s.Kii.astype('f4'))
-    def ref_uff(s, x):                    # f64 forces of the production Rust code (uff_eval in libmolff.so); energy with bonds counted once and the missing c1*cos(theta) of the angles added
+    def ref_uff(s, x):                    # f64 forces of the production Rust code (uff_eval in libmolff.so); T = energies of bonds, angles, dihedrals, inversions
         import ctypes, json, subprocess; V = ctypes.c_void_p; D = np.ctypeslib.ndpointer(np.float64, flags='C')
         if not hasattr(s, 'lib'):
             t = json.loads(subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], cwd=ROOT, capture_output=True, text=True, check=True).stdout)['target_directory']; s.lib = l = ctypes.CDLL(os.path.join(t, 'release', 'libmolff.so')); l.uff_new.restype = V; l.uff_new.argtypes = [ctypes.c_int, ctypes.c_char_p, np.ctypeslib.ndpointer(np.int32, flags='C'), ctypes.c_int, D, ctypes.c_char_p]; l.uff_set_pos.argtypes = [V, D]; l.uff_eval.argtypes = [V, D, D]; l.uff_eval.restype = ctypes.c_double
             B = np.ascontiguousarray(np.argwhere(np.triu(s.A)).astype(np.int32)); s.h = l.uff_new(s.n, ','.join(s.el).encode(), B, len(B), np.ascontiguousarray(s.X), os.path.join(ROOT, 'data').encode())
-        x = np.ascontiguousarray(x, float); s.lib.uff_set_pos(s.h, x); F = np.empty((s.n, 3)); T = np.empty(4); s.lib.uff_eval(s.h, F, T); g = s.U['angNgs']; ng = s.U['neighs'].reshape(-1); h = lambda k: (lambda d: d / np.linalg.norm(d, axis=1)[:, None])(x[ng[k]] - x[k // 4]); return F, .5 * T[0] + T[1:].sum() + (s.U['angPar'][:, 0] * s.U['angPar'][:, 2] * (h(g[:, 0]) * h(g[:, 1])).sum(1)).sum()
+        x = np.ascontiguousarray(x, float); s.lib.uff_set_pos(s.h, x); F = np.empty((s.n, 3)); T = np.empty(4); s.lib.uff_eval(s.h, F, T); return F, T.sum()
     def ideal_ports(s):                   # unit port vectors with the MMFFsp3 angles, relaxed from the input geometry, so chirality is kept
         U = np.zeros((s.nn, 4, 3)); nr = lambda v: v / np.linalg.norm(v, axis=-1, keepdims=True)
         for i in range(s.nn):

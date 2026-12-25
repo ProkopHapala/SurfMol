@@ -358,8 +358,7 @@ fn load_pentacene_real_uff() -> (MolWorld, Vec<Vec3d>, Vec<[i32;2]>, Vec<usize>,
     assert!(n_inv > 0, "no inversion params — aromatic bending stiffness missing");
 
     // Step 1: in-plane relaxation (inversions OFF) to relieve bond strain.
-    // UFF bond lengths (1.458 Å for aromatic C-C) differ from DFT geometry (~1.4 Å).
-    // This 4% compression causes ~3.8 eV bond strain that would buckle the molecule.
+    // UFF bond lengths (1.379 Å for aromatic C-C) differ slightly from DFT geometry (~1.4 Å).
     let inv_saved: Vec<[f64; 4]> = mw.uff.inv_params.as_slice().to_vec();
     for ii in 0..mw.uff.ninversions as usize {
         mw.uff.inv_params.as_mut_slice()[ii] = [0.0, 1.0, -1.0, 0.0];

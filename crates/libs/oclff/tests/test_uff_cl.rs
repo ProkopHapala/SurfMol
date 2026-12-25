@@ -24,7 +24,7 @@ fn uff_bond_parity_h2() {
 
     let dl = 1.0 - l0;
     let fx = 2.0 * k * dl;
-    let e_atom = k * dl * dl;
+    let e_atom = 0.5 * k * dl * dl; // half share of each atom, their sum is the bond energy
 
     // GPU: one bond, no PBC, no NB subtraction
     let apos_f32: Vec<[f32; 4]> = apos.iter().map(|v| [v.x as f32, v.y as f32, v.z as f32, 0.0]).collect();

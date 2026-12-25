@@ -2,7 +2,7 @@ use numtypes::{Quat4d, Quat4i, QUAT4I_MINUS_ONES};
 use numtypes::{Vec3d, VEC3D_ZERO as VEC3_ZERO};
 use numtypes::AlignedVec;
 use moltopo::topology::Topology;
-use moltopo::params::{Params, uff_bond_length, uff_bond_k, uff_angle_sp3, bond_order_from_types, KCAL_TO_EV};
+use moltopo::params::{Params, uff_bond_length, uff_bond_k, uff_angle_sp3, KCAL_TO_EV};
 
 #[derive(Default)]
 pub struct Buckets {
@@ -459,7 +459,7 @@ impl Uff {
             let ib = inbs[in_] as usize;
             let par = bon_params[ib];
             let dl = l - par[1];
-            e += par[0] * dl * dl;
+            e += 0.5 * par[0] * dl * dl; // half share: the loop over atoms meets each bond from both ends (FireCore UFF.h:evalAtomBonds)
             let fr = 2.0 * par[0] * dl;
             let f = Vec3d::set_mul(dp, fr);
             fapos[ia].add(f);
@@ -479,7 +479,7 @@ impl Uff {
         let s = (1.0 - c * c + 1e-14).sqrt();
         let inv_sin = 1.0 / s;
         let par = self.ang_params.as_slice()[ia];
-        let mut ee = par[1];
+        let mut ee = par[1] + par[2] * c;
         let mut ff = par[2];
         let cs = Vec2d::new(c, s);
         let mut csn = cs;
@@ -713,12 +713,16 @@ impl Uff {
         assert_eq!(types.len(), natoms, "Uff::setup_params: types.len()={} != natoms={}", types.len(), natoms);
         assert_eq!(neighs.len(), natoms, "Uff::setup_params: neighs.len()={} != natoms={}", neighs.len(), natoms);
 
+        let ng4: Vec<[i32; 4]> = neighs.iter().map(|q| q.as_array()).collect();
+        let orders = moltopo::assign_uff::uff_bond_orders(types, &ng4);
+        let order = |i: usize, j: usize| { let k = ng4[i].iter().position(|&x| x == j as i32).unwrap_or_else(|| panic!("Uff::setup_params: atoms {i} and {j} are not neighbors")); orders[i][k] };
+
         // --- Bonds (UFFbuilder.h:1068) ---
         for ib in 0..self.nbonds as usize {
             let b = self.bon_atoms.as_slice()[ib];
             let ta = &types[b[0] as usize];
             let tb = &types[b[1] as usize];
-            let bo = bond_order_from_types(ta, tb);
+            let bo = order(b[0] as usize, b[1] as usize);
             let l0 = Self::calc_rij(params, ta, tb, bo);
             let (ei, ej) = match (params.element_of_atom_type(ta), params.element_of_atom_type(tb)) {
                 (Some(ei), Some(ej)) => (ei, ej),
@@ -755,8 +759,8 @@ impl Uff {
             };
             let ct = (at_j.a_ss * deg2rad).cos();
             let st2 = (at_j.a_ss * deg2rad).sin().powi(2);
-            let bo_ij = bond_order_from_types(ti_name, tj);
-            let bo_jk = bond_order_from_types(tj, tk_name);
+            let bo_ij = order(i, j);
+            let bo_jk = order(j, k);
             let rij = Self::calc_rij(params, ti_name, tj, bo_ij);
             let rjk = Self::calc_rij(params, tj, tk_name, bo_jk);
             let rik = (rij * rij + rjk * rjk - 2.0 * rij * rjk * ct).sqrt();
@@ -796,7 +800,7 @@ impl Uff {
             let bsp3_3 = h3 == '3';
             let e2 = params.element_of_atom_type(t2);
             let e3 = params.element_of_atom_type(t3);
-            let bo_23 = bond_order_from_types(t2, t3);
+            let bo_23 = order(i2, i3);
             let (v, d_sign, n): (f64, f64, f64) = if bsp3_2 && bsp3_3 {
                 // * - sp3 - sp3 - * (UFFbuilder.h:1174-1188)
                 let v = (e2.map(|e| e.v_uff).unwrap_or(0.0) * e3.map(|e| e.v_uff).unwrap_or(0.0)).sqrt();

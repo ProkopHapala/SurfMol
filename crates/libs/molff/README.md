@@ -45,7 +45,7 @@ Intra-molecular forcefield library: five engines that share the same data-orient
 - Surface interactions → `surfff`
 - MD orchestration (combining multiple forcefields) → `surfmol`
 - Topology building and parameter files → `moltopo`
-- Rendering → `molrender`
+- Rendering → slimgl, `molgui`
 - GPU kernels → `oclff` (OpenCL harness for UFF, SPFF, RAFF/RRsp3, GridFF, FAF)
 
 ## See also

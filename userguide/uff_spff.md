@@ -83,7 +83,7 @@ let uff_types = assign_uff_types(&elems, &neighs);
 The assignment uses octet-rule hybridization: `4 = n_epair + n_sigma + n_pi` where `n_sigma = n_neighbors`. Special cases:
 - **Aromatic C/N/O** → `_R` suffix (resonant)
 - **Carbonyl O** → `O_2`
-- **Nitro N** → `N_R` with bond order 2
+- **Nitro N and its O** → `N_R`, `O_R` with bond order 1.5
 - **Alkyne C** → `C_1` with triple bond
 
 ### Step 3: Load parameters and set up the forcefield
@@ -132,7 +132,17 @@ mw.map_atom_interactions();
 | `dih_params[id]` | `[V, d, n]` | `V·(1+d·cos(n·φ))` — V, d, n from central atom hybridizations |
 | `inv_params[ii]` | `[K, C0, C1, C2]` | `K=6` kcal/mol for sp² C/N, `K=50` for carbonyls; `C=[1,−1,0]` |
 
-**Bond order for aromatic bonds:** Aromatic `C_R–C_R` bonds use bond order **1.0** (not 1.5 or 2.0), matching FireCore. Using bond order 2.0 causes ~3.8 eV of compressive strain in pentacene, which exceeds the inversion barrier and causes buckling.
+**Bond orders** come from `moltopo::assign_uff::uff_bond_orders` (atom types and topology):
+
+| order | bonds |
+|---|---|
+| 3 | C≡C, C≡N, CO; alternating with 1 in polyynes |
+| 2 | C=O, isolated C=C, C=N, N=N; cumulenes (allene, CO2) |
+| 1.5 | sp² atoms in a ring; N with 3 neighbours in a ring; nitro N–O; conjugated chains |
+| 1.41 | C–N of amides, and of amino groups on sp² carbon |
+| 1 | everything else: all bonds to H and sp³ atoms, ring–substituent, C–C next to C=O |
+
+Aromatic C–C is then 1.379 Å (experiment 1.40 Å). Until 2026-12-25 aromatic bonds and C=O had order 1, which gave planar pentacene 1.9 eV of artificial strain, and every bond of an sp carbon had 3.
 
 ### `set_dummy_params` — for testing only
 
@@ -219,14 +229,14 @@ Pentacene (C₂₂H₁₄) is a good test case — 36 atoms, 40 bonds, 66 angles
 
 **Planar geometry (UFF equilibrium):**
 ```
-E_bond=3.834 eV  E_angle=0.010  E_dih=0.000  E_inv=0.000
+E_bond=0.107 eV  E_angle=0.012  E_dih=0.000  E_inv=0.000
 ```
-The 3.8 eV bond energy comes from UFF bond lengths (1.458 Å for aromatic C–C) being slightly longer than DFT-optimized geometry (1.40 Å). This is a known UFF limitation.
+The remaining 0.1 eV comes from the UFF aromatic C–C length (1.379 Å) being slightly shorter than in the DFT geometry (1.40 Å).
 
 **Out-of-plane displacement (atom 0, z=0.5 Å):**
 ```
-E_bond=3.979  E_angle=0.398  E_dih=2.634  E_inv=0.158
-Fz = -11.72 eV/Å  (restoring force toward plane)
+E_bond=0.706  E_angle=0.453  E_dih=3.550  E_inv=0.158
+Fz = -16.65 eV/Å  (restoring force toward plane)
 ```
 All four terms contribute to the restoring force. Dihedrals dominate for large displacements; inversions dominate for local pyramidalization.
 

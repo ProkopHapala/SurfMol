@@ -151,7 +151,7 @@ inline void uff_terms(int l, __local const float4* LH, LIQ float* LI, __global c
 #if NANG
     for(int ia=l;ia<NANG;ia+=WG){
         const int2 ng=angN[ia]; const float4 p=angP[ia], qi=LH[ng.x], qk=LH[ng.y]; const float K=angK[ia], c=clamp(dot(qi.xyz,qk.xyz),-1.0f,1.0f), s=native_sqrt(max(0.0f,1.0f-c*c)+1e-14f), is=1.0f/s; const float2 cs=(float2)(c,s), c2=cmul(cs,cs), c3=cmul(c2,cs);
-        e+=K*(p.x+p.y*c+p.z*c2.x+p.w*c3.x); const float f=K*(p.y+2.0f*p.z*c2.y*is+3.0f*p.w*c3.y*is), fi=f*qi.w, fk=f*qk.w;   // the c1*cos term of the energy is missing in uff.rs and UFF.cl (forces are right); FireCore has it
+        e+=K*(p.x+p.y*c+p.z*c2.x+p.w*c3.x); const float f=K*(p.y+2.0f*p.z*c2.y*is+3.0f*p.w*c3.y*is), fi=f*qi.w, fk=f*qk.w;
         LIQ float* o=LI+3*(I0ANG+3*ia); vstore3(qi.xyz*(fi*c)-qk.xyz*fi,0,o); vstore3(qi.xyz*(fk-fi*c)+qk.xyz*(fi-fk*c),1,o); vstore3(qk.xyz*(fk*c)-qi.xyz*fk,2,o);
     }
 #endif
