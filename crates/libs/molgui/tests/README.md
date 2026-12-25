@@ -1,30 +1,21 @@
 ---
 type: folder
 title: molgui/tests
-description: Integration tests for the molgui crate — thumbnailer rendering test.
+description: Drawing and mouse checks of the molgui crate in a hidden window.
 tags: [rust, test, gui, thumbnailer, rendering]
-timestamp: 2026-08-29
+timestamp: 2026-12-25
 ---
 
-# molgui/tests — Integration tests
+# molgui/tests
 
-Integration tests for the `molgui` crate. Run with `cargo test -p molgui`.
-
-## Test files
-
-- **`test_thumb.rs`** — `MolThumbnailer` integration test: renders a molecule thumbnail to PNG via the `image` crate. Tests the full pipeline: PCA alignment → `ImpostorRenderer` + `LineRenderer` → RGBA readback → PNG save. Requires GPU (wgpu)
-
-## Running
+- **`test_thumb.rs`** — one test in one hidden OpenGL window:
+  - the disc of a sphere has the analytical area (tolerance 2 %)
+  - every molecule in `data/xyz` that can be read gives a picture that is not empty and not cut by its tile; sheet in `debug/molgui_thumbs/all.png`; files that cannot be read are printed
+  - a point projected to a pixel is found again from that pixel, orthographic and perspective; the mouse spring is perpendicular to the ray and proportional to the distance
 
 ```bash
-cargo test -p molgui                  # all tests
-cargo test -p molgui --test test_thumb  # thumbnailer only
+cargo test --release -p molgui -- --nocapture              # prints the numbers
+xvfb-run -a cargo test --release -p molgui                 # without a display
 ```
 
-> **Note:** `test_thumb` requires a GPU (wgpu context). May fail on headless servers without a GPU or software renderer.
-
-## See also
-
-- [`../README.md`](../README.md) — molgui crate overview
-- [`../src/gui/README.md`](../src/gui/README.md) — gui submodule files (thumbnailer.rs)
-- [`/crates/libs/molrender/README.md`](/crates/libs/molrender/README.md) — wgpu rendering primitives
+It needs SDL2 and OpenGL 3.3 (software Mesa is enough).

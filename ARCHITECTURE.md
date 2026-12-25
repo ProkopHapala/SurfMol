@@ -25,9 +25,8 @@ The SurfMol repository is designed with a strict modularity and language-based o
 - **Backend module tests** (no GUI, single-module focus) → `crate/tests/` directory
   - `forcefields/tests/test_rigid_sp3.rs` — tests rigid_sp3 logic
   - `forcefields/tests/test_surface.rs` — tests surface potential
-  - `molrender/tests/debug_simple.rs` — tests rendering primitives
+  - `molgui/tests/test_thumb.rs` — tests molecule pictures and picking in a hidden window
 - **GUI/composite app tests** (require GUI or multiple backends) → `apps/tests/` directory
-  - `apps/tests/test_thumb.rs` — tests MolThumbnailer (uses rendering + topology)
 
 ### 4. Binary Location Rules
 - **GUI applications** → `apps/src/` (not `src/bin/`)
@@ -77,7 +76,7 @@ Every folder **MUST** have a `README.md` in [OKF format](https://okf.md/) — YA
 | `rust/common/` | `surfmol-common`: core math, data structures, `DynamicAtoms`, `AlignedVec`. | Permanent |
 | `rust/topology/` | `surfmol-topology`: molecular graph SSOT (bonds, angles, atom types). | Permanent |
 | `rust/forcefields/` | `surfmol-forcefields`: forcefield energy/force eval, MD, relaxation, `MolWorld`. See `rust/forcefields/DESIGN.md`. | Permanent |
-| `rust/molrender/` | `surfmol-molrender`: wgpu rendering primitives (meshes, gizmos, surfaces). | Permanent |
+| `crates/libs/molgui/` | `molgui`: molecular GUI parts on [slimgl](https://github.com/ProkopHapala/slimgl) (external library for window, widgets, drawing). | Permanent |
 | `rust/apps/` | `surfmol-apps`: GUI applications (`editor`, `mol_browser`) + shared GUI utils. No simulation logic. | Permanent |
 | `debug/` | Diagnostic plots (`.png`/`.svg`) and visual artifacts. **Gitignored** except `debug/README.md`. Cleaned regularly. | Ephemeral |
 
@@ -117,9 +116,7 @@ High-level composite applications crate. **No simulation logic lives here.** All
 **Layout:**
 - `src/` — executable binaries, one per GUI application. Each binary is a thin frontend that wires together backend crates.
 - `src/lib.rs` — crate root (module organizer, contains only `pub mod gui;`).
-- `src/gui/` — shared GUI utilities reused by multiple frontends (e.g. `MolThumbnailer`, `TrackballCam`).
-  - `gui/mod.rs` — `pub mod thumbnailer;`
-  - `gui/thumbnailer.rs` — `MolThumbnailer` widget.
+- Shared GUI utilities reused by multiple frontends live in `crates/libs/molgui` (`KekuleEditor`, `MolPic`, `ProbeMap`, picking).
 - `tests/` — integration tests for GUI/composite functionality (tests that require multiple backend crates or GUI context).
 
 **Current binaries:**
@@ -129,7 +126,7 @@ High-level composite applications crate. **No simulation logic lives here.** All
 | `editor` | `src/editor.rs` | 3D molecular editor / viewer |
 
 **Test location rule:**
-- **Backend module tests** (no GUI, single-module focus) → live in their respective crate's `tests/` directory (e.g. `forcefields/tests/`, `molrender/tests/`)
+- **Backend module tests** (no GUI, single-module focus) → live in their respective crate's `tests/` directory (e.g. `molff/tests/`, `molgui/tests/`)
 - **GUI/composite app tests** (require GUI or multiple backends) → live in `apps/tests/`
 
 **Planned:**

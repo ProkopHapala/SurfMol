@@ -1,8 +1,8 @@
 ---
 type: folder
 title: molgui/src
-description: Source modules of the molgui crate — trackball camera, Kekule editor, thumbnailer, gizmos, clipboard.
-tags: [rust, source, gui, trackball, kekule, thumbnailer, clipboard]
+description: Source modules of the molgui crate — Kekule editor, molecule pictures, glue to slimgl.
+tags: [rust, source, gui, slimgl, kekule, thumbnailer]
 timestamp: 2026-08-29
 ---
 
@@ -13,7 +13,7 @@ Source modules of the `molgui` crate. See [`../README.md`](../README.md) for the
 ## Module files
 
 - **`lib.rs`** — crate root; declares `pub mod gui;`
-- **`gui/`** — GUI support modules (trackball camera, Kekule editor, thumbnailer, gizmos, clipboard). See [`gui/README.md`](gui/README.md)
+- **`gui/`** — GUI support modules (`kekule_editor`, `thumbnailer`, `view`). See [`gui/README.md`](gui/README.md)
 
 ## See also
 

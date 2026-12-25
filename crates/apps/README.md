@@ -21,7 +21,7 @@ SurfMol's app layer follows a **Unix-style separation of concerns**: two lightwe
                          (builder)                    (runner, Rhai-scripted)
                               │                                           │
                               │         editor (GUI: all-in-one)          │
-                              └──────────►  wgpu + egui  ◄────────────────┘
+                              └──────────►    slimgl     ◄────────────────┘
                                    (interactive editing + relaxation)
 ```
 
@@ -57,7 +57,9 @@ The runner has **no GUI** — it is a pure compute engine. It can be used in bat
 
 ### Editor (`editor`)
 
-The editor is the **interactive GUI** that integrates everything: structure editing (Kekule hex-grid), real-time relaxation (UFF / RigidSp3 / RAFF with all 6 solver modes), visualization (impostor spheres, bonds, ports, surface potential, AABB collision boxes), and atom picking/dragging/pinning. It is a wgpu + egui + winit application.
+The editor is the **interactive GUI** that integrates everything: structure editing (Kekule hex-grid), real-time relaxation (UFF / RigidSp3 / RAFF with all 6 solver modes), visualization (impostor spheres, bonds, ports, surface potential, AABB collision boxes), and atom picking/dragging/pinning. Its window, widgets and drawing come from [slimgl](https://github.com/ProkopHapala/slimgl) (SDL2 + OpenGL 3.3).
+
+All graphical programs accept `--shot out.png [--frames N] [--size WxH]`: run hidden for N frames, save the picture, print the energy and end.
 
 ```bash
 cargo run -p editor -- --raff --raff-solver projective --box --box-min -10,-10,0 --box-max 10,10,5
@@ -96,9 +98,9 @@ The `*_params` arrays are optional (can be empty) — the runner fills them at r
 
 - **`molengine`** — CLI runner: Rhai-scripted MD/relaxation engine. Loads `TopologyData` JSON, runs UFF and/or RAFF forcefield evaluation and relaxation. Supports all 6 RAFF solver modes (ForceMD, InertialReset, FIRE, PBD, XPBD, Projective), harmonic box constraint, non-bonded LJ+Coulomb, and per-atom charges. See [`molengine/README.md`](molengine/README.md) and [`/userguide/raff.md`](/userguide/raff.md) §CLI usage.
 
-- **`editor`** — interactive molecular editor and on-surface MD simulator. wgpu + egui + winit. Kekule hex-grid editing, real-time relaxation with 6 RAFF solver modes (ForceMD, InertialReset, FIRE, PBD, XPBD, Projective) + UFF/RigidSp3, NaCl surface potential, harmonic box constraint, atom picking/dragging/pinning. See [`/userguide/editor.md`](/userguide/editor.md) and [`/userguide/raff.md`](/userguide/raff.md).
+- **`editor`** — interactive molecular editor and on-surface MD simulator (slimgl). Kekule hex-grid editing, real-time relaxation with 6 RAFF solver modes (ForceMD, InertialReset, FIRE, PBD, XPBD, Projective) + UFF/RigidSp3, NaCl surface potential, harmonic box constraint, atom picking/dragging/pinning. See [`/userguide/editor.md`](/userguide/editor.md) and [`/userguide/raff.md`](/userguide/raff.md).
 
-- **`molbrowser`** — gallery browser for XYZ molecule files. eframe (egui). Batched GPU thumbnail generation with PCA alignment, responsive grid layout, incremental loading.
+- **`molbrowser`** — gallery browser for XYZ molecule files (slimgl): thumbnails along principal axes drawn on demand, name filter, larger view of the selected molecule, list of files that cannot be read.
 
 ## Rhai API (molengine)
 
@@ -175,7 +177,7 @@ save_raff_xyz(sim, "relaxed.xyz");
 
 ## Shared dependencies
 
-All apps depend on `moltopo` (topology/XYZ/params) and `numcore` (math). GUI apps (`editor`, `molbrowser`) additionally depend on `molrender` + `molgui`. Simulation apps (`editor`, `molengine`) additionally depend on `surfmol` + `molff` + `surfff`.
+All apps depend on `moltopo` (topology/XYZ/params). GUI apps (`editor`, `molbrowser`) additionally depend on `molgui` + `slimgl`. Simulation apps (`editor`, `molengine`) additionally depend on `surfmol` + `molff` + `surfff`.
 
 ## See also
 

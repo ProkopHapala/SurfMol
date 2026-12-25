@@ -20,8 +20,9 @@ Reusable library crates — no binary targets, only `lib.rs`. Imported by `crate
 - **`molff`** — intra-molecular forcefields: `Uff` (bonds/angles/dihedrals/inversions with force-piece assembly), `NonBondedFF` (LJ+Coulomb+H-bond with exclusions + PBC), `RigidSp3FF` (quaternion rigid body).
 - **`surfff`** — surface interaction forcefield: folded periodic potential with separable tensor-product Fourier basis, complex recurrence for integer harmonics, NaCl surface template.
 - **`surfmol`** — integration engine: `MolWorld` orchestrator coordinates all forcefields, owns `DynamicAtoms`, runs MD with convergence detection.
-- **`molrender`** — wgpu rendering primitives: sphere impostors (fragment-shader raytracing), line renderer, textured quad surface renderer. No molecular semantics.
-- **`molgui`** — GUI support: trackball camera, PCA-aligned GPU thumbnailer, Kekule hex-grid editor, line gizmos.
+- **`molgui`** — molecular GUI parts on slimgl: Kekule hex-grid editor, molecule pictures, mouse and picking glue, probe-energy map.
+
+Graphics and widgets come from [slimgl](https://github.com/ProkopHapala/slimgl) (external, pinned in the root `Cargo.toml`).
 
 ## Dependency graph
 
@@ -34,7 +35,7 @@ Reusable library crates — no binary targets, only `lib.rs`. Imported by `crate
       ↓            ↓              ↘
   moltopo ←── molff ←── surfmol
       ↘       ↗         ↗
-       molrender ← molgui
+       molgui (→ slimgl)
       ↗
    surfff
 ```

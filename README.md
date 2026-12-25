@@ -20,7 +20,7 @@ A compiled, GPU-first platform for on-surface molecular **manipulation** and **g
 
 | Path | Role | See |
 |------|------|-----|
-| `rust/` | Primary Rust workspace (common, topology, forcefields, molrender, apps) | `ARCHITECTURE.md` |
+| `rust/` | Primary Rust workspace (common, topology, forcefields, molgui, apps) | `ARCHITECTURE.md` |
 | `opencl/` | OpenCL `.cl` kernel sources | `opencl/README.md` |
 | `data/` | Molecular input files + FF parameter files | `data/README.md` |
 | `userguide/` | End-user docs for finished modules (how to run, GUI controls, theory) | `userguide/README.md` |

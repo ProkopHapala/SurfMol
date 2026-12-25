@@ -42,7 +42,7 @@ The GUI must efficiently **bind and visualize arrays of atoms and bonds** where 
 
 - **SSOT for topology** lives in `surfmol-topology` (the `AtomicGraph` equivalent — see SPAMMM `spammm/topology/AtomicGraph.py`); all forcefield param arrays derive from it.
 - **`MolWorld`** does not own positions/forces — those live in `DynamicAtoms` (`surfmol-common`); each forcefield owns only its specialized params and borrows shared slices. See `rust/forcefields/DESIGN.md`.
-- **GUI stack:** wgpu + winit + egui (14 MiB stripped release — validated by the existing `editor` binary; see `Import_other_Repos.md` §4 GUI decision). **Do not adopt Bevy.**
+- **GUI stack:** [slimgl](https://github.com/ProkopHapala/slimgl) — own library, SDL2 + OpenGL 3.3, no Rust dependencies (`editor` 1.5 MB instead of 19.5 MB with wgpu + winit + egui, which it replaced on 2026-12-25). **Do not add wgpu, winit, egui, glam or Bevy to any target.**
 - **OpenCL-GL zero-copy interop** for rendering GPU-resident atom arrays directly (from learn_Rust `demo06`).
 
 ## 5. Performance Goals

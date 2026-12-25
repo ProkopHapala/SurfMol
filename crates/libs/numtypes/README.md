@@ -63,7 +63,7 @@ The project-wide low-level memory vocabulary. Defines data layouts and the tiny 
       ↓            ↓              ↘
   moltopo ←── molff ←── surfmol
       ↘       ↗         ↗
-       molrender ← molgui
+       molgui (→ slimgl)
       ↗
    surfff
 ```

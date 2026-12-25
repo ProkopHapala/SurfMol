@@ -29,7 +29,7 @@ Integration engine that ties together `moltopo` (topology + dynamic atom state),
 
 - Forcefield implementations → `molff` / `surfff`
 - Topology and atom state → `moltopo`
-- Rendering → `molrender`
+- Rendering → slimgl, `molgui`
 - CLI scripting → `molengine`
 
 ## See also

@@ -13,8 +13,8 @@ The SurfMol editor is an interactive 3D molecular editor and on-surface molecula
 ## Prerequisites
 
 - Rust toolchain (stable, 2021 edition)
-- Linux with X11 or Wayland (for wgpu rendering)
-- GPU drivers (wgpu supports Vulkan, Metal, DX12 — on Linux typically Vulkan)
+- Linux with SDL2 (`sudo apt install libsdl2-dev`)
+- GPU driver with OpenGL 3.3
 
 ## Building
 
@@ -42,6 +42,8 @@ cargo run -p editor -- [file.xyz] [CLI flags]    # full control
 | `--layout L` | `lattice` | Molecule placement strategy: `lattice` (grid with tight touching AABBs + collision margin) or `random` (non-overlapping random placement with reproducible LCG seed) |
 | `--spacing S` | `12.0` | Extra spacing between molecules in lattice layout (Å) |
 | `--show-aabb` | off | Render cluster bounding boxes: green = tight AABB, red = expanded by rcut (overlap test region) |
+| `--run` | off | Start in simulation mode with the relaxation running |
+| `--shot out.png` | | Run hidden for `--frames N` frames, save the picture, print the energies and end; `--size WxH` sets the size |
 | `--raff` | off | Start in RAFF mode (simulation, not Kekule editor; show ports; enable non-bonded; disable surface; damping=0.1, per_frame=20) |
 | `--raff-solver MODE` | `forcemd` | RAFF solver: `forcemd` / `inertial` / `fire` / `pbd` / `xpbd` / `projective` |
 | `--raff-orient MODE` | `adiabatic` | RAFF orientation: `adiabatic` / `dynamic` |
@@ -67,7 +69,6 @@ cargo run -p editor -- [file.xyz] [CLI flags]    # full control
 | `H` | Toggle help panel |
 | `B` | Toggle bonds |
 | `S` | Toggle surface |
-| `G` | Toggle group AABBs |
 | `T` | Toggle ports |
 | `K` | Toggle labels |
 | `L` | Cycle label mode (None → AtomNumber → AtomType → Charge → ElementName) |
@@ -88,23 +89,22 @@ cargo run -p editor -- [file.xyz] [CLI flags]    # full control
 
 | Action | Effect |
 |--------|--------|
-| LMB click atom | Pick/unpick atom (Select mode) |
-| LMB drag atom | Pull atom with spring force (sim mode) |
+| LMB click atom | Pick/unpick atom (Select mode). In sim mode the picked atom is pulled to the mouse by a spring while the relaxation runs |
 | LMB click | Hex paint/toggle/atom draw (Edit mode) |
 | RMB click | Unpick (Select) / remove hex (Edit) |
-| Shift+LMB drag | Pan camera |
+| Shift+LMB drag, MMB drag | Pan camera |
 | RMB drag | Rotate camera (trackball) |
-| Scroll | Zoom |
+| Wheel | Zoom (up = closer); over a panel it scrolls the panel |
 
 ## GUI panels
 
-- **SurfMol** (top-left): Title + live energy display (Etotal, bond, angle, dihed, inv, nb, surf).
-- **Atom Info** (top-right): Selected atom info (element, UFF type, charge, position, RvdW, pin status).
-- **Settings** (right): Physics (iters/frame, dt, damping, zero-V-on-opposition), Display (atom size slider, label mode, bonded FF mode), non-bonded/surface status, **AABB checkbox**, cluster count + BP pair count.
+Panels are docked at the sides. Pull one out by its title, put it back with the button in the title, drag its edge to resize it.
+
+- **SurfMol** (left): Live energy display (Etotal, bond, angle, dihed, inv, nb, surf) and relaxation ON/OFF.
+- **Settings** (right): Picked atom (element, position, RvdW, pin status), Physics (iters/frame, dt, damping, zero-V-on-opposition), Display (atom size slider, label mode, bonded FF mode), non-bonded/surface status, **AABB checkbox**, cluster count + BP pair count.
 - **RAFF Settings** (right, RAFF mode only): Solver mode dropdown (ForceMD/InertialReset/FIRE/PBD/XPBD/Projective), orient mode (Adiabatic/Dynamic), non-bonded toggle, 2D plane, PD Options (inner iters, PD inertia, vel reset, heavy-ball momentum), non-bonded params (rcut/k_coll/f_max, exclusions), box constraint (enable, k_box, min/max corners), live energy display (E_port, E_nb, E_tot).
 - **Kekule Editor** (left, edit mode): Edit mode selector, atom type, ribbon generator, bake/export buttons.
-- **Help** (bottom-left): Keyboard shortcuts + CLI flags.
-- **Status** (bottom-center): Relaxation ON/OFF indicator.
+- **Help** (left, `H`): Keyboard shortcuts + CLI flags.
 
 ## Usage examples
 
@@ -216,10 +216,10 @@ See [`raff.md`](raff.md) for the full solver guide with performance comparison, 
 When the editor loads a molecule, it automatically:
 1. Builds topology (bonds, angles, dihedrals, inversions) from atom positions
 2. Assigns UFF atom types (`C_R`, `C_3`, `H_`, etc.) from hybridization
-3. Loads UFF parameters from `.dat` files in `data/` (bond stiffness, angle Fourier coefficients, dihedral V/d/n, inversion K)
+3. Computes UFF parameters of bonds, angles, dihedrals and inversions from the atom types (`MolWorld::setup_uff_params`)
 4. Auto-selects UFF mode if sp²/aromatic atoms are detected
 
-The parameter setup uses `Params` lookups from `BondTypes.dat`, `AngleTypes.dat`, `DihedralTypes.dat` — see [`uff_spff.md`](uff_spff.md) for the full pipeline and formulas. If `.dat` files are missing, the editor falls back to a bond-only dummy setup (k=100, l0=current length) with no angle/dihedral/inversion stiffness.
+See [`uff_spff.md`](uff_spff.md) for the full pipeline and formulas; "Bake to Sim" uses the same function. If `.dat` files are missing, the editor falls back to a bond-only dummy setup (k=100, l0=current length) with no angle/dihedral/inversion stiffness.
 
 For programmatic UFF setup (tests, scripts), use `MolWorld::setup_uff_params(&params, &types)` which ports FireCore's `assignUFFparams` and fills all four parameter arrays from UFF formulas.
 

@@ -1,250 +1,82 @@
-use std::path::PathBuf;
-
-use eframe::egui;
-use moltopo::xyz::read_xyz;
+//! Browser of .xyz files: thumbnails drawn on demand, name filter, larger view of the selected molecule.
+//! cargo run --release -p molbrowser [-- folder] [--shot out.png]
+//! Click or arrow keys: select. Wheel: scroll / zoom. Right drag: rotate. Middle or Shift+left drag: pan.
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use moltopo::params::Params;
-use molgui::gui::thumbnailer::MolThumbnailer;
+use moltopo::xyz::read_xyz;
+use molgui::gui::thumbnailer::{bonds_by_radii, MolPic};
+use molgui::gui::view::{app_args, cam_mouse};
+use slimgl::*;
 
-// ------------------------------------------------------------------
-// Molecule entry
-// ------------------------------------------------------------------
+struct Mol { name: String, elems: Vec<String>, nbond: usize, pic: MolPic }
 
-struct MolEntry {
-    path: PathBuf,
-    name: String,
-    natoms: usize,
-    thumbnail: Option<egui::ColorImage>,
-    texture: Option<egui::TextureHandle>,
-}
-
-// ------------------------------------------------------------------
-// App state
-// ------------------------------------------------------------------
-
-struct MolBrowserApp {
-    entries: Vec<MolEntry>,
-    params: Params,
-    renderer: MolThumbnailer,
-    thumb_size: u32,
-    next_to_render: usize,
-    folder: PathBuf,
-}
-
-impl MolBrowserApp {
-    fn new(folder: PathBuf, params: Params, renderer: MolThumbnailer, thumb_size: u32) -> Self {
-        let mut entries = Vec::new();
-        println!("DEBUG: folder path = {:?}", folder);
-        println!("DEBUG: folder.exists() = {}", folder.exists());
-        println!("DEBUG: folder.is_dir() = {}", folder.is_dir());
-        if folder.is_dir() {
-            let dir_iter = match std::fs::read_dir(&folder) {
-                Ok(it) => it,
-                Err(e) => {
-                    println!("ERROR: cannot read_dir {:?}: {}", folder, e);
-                    return Self { entries, params, renderer, thumb_size, next_to_render: 0, folder };
-                }
-            };
-            let mut paths: Vec<PathBuf> = dir_iter
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.extension().map_or(false, |ext| ext == "xyz"))
-                .collect();
-            paths.sort();
-            println!("DEBUG: found {} .xyz files", paths.len());
-            for path in &paths {
-                println!("DEBUG:   {:?}", path);
-            }
-            for path in paths {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                let natoms = read_xyz(&path).map(|s| s.apos.len()).unwrap_or(0);
-                entries.push(MolEntry { path, name, natoms, thumbnail: None, texture: None });
-            }
-        } else {
-            println!("ERROR: folder {:?} is not a directory", folder);
+/// All readable molecules of a folder, sorted by file name, and the errors of the others.
+fn load_folder(folder: &Path, params: &Params) -> (Vec<Mol>, Vec<String>) {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(folder).unwrap_or_else(|e| panic!("cannot read folder {}: {e}", folder.display()))
+        .map(|e| e.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", folder.display())).path()).filter(|p| p.extension().is_some_and(|x| x == "xyz")).collect();
+    paths.sort();
+    let (mut mols, mut bad) = (vec![], vec![]);
+    for p in paths {
+        let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+        match read_xyz(&p) {
+            Ok(s) if s.apos.is_empty() => bad.push(format!("{name}: no atoms")),
+            Ok(s) => { let bonds = bonds_by_radii(&s.apos, &s.elems, params); mols.push(Mol { pic: MolPic::new(&s.apos, &s.elems, &bonds, params), nbond: bonds.len(), elems: s.elems, name }); }
+            Err(e) => bad.push(format!("{name}: {e}")),
         }
-        println!("DEBUG: created {} entries", entries.len());
-        Self { entries, params, renderer, thumb_size, next_to_render: 0, folder }
     }
-
-    fn render_next(&mut self) {
-        if self.next_to_render >= self.entries.len() { return; }
-        let idx = self.next_to_render;
-        self.next_to_render += 1;
-
-        let entry = &mut self.entries[idx];
-        let xyz = match read_xyz(&entry.path) {
-            Ok(x) => x,
-            Err(_) => return,
-        };
-        if xyz.apos.is_empty() { return; }
-
-        // Build bonds by covalent radii, keeping at most 4 closest per atom
-        let radii: Vec<f64> = xyz.elems.iter().map(|el| {
-            self.params.get_element_type(el).map(|et| et.r_cov).unwrap_or(1.0)
-        }).collect();
-        let mut bonds: Vec<[usize; 2]> = Vec::new();
-        let n = xyz.apos.len();
-        for i in 0..n {
-            let mut candidates: Vec<(usize, f64)> = Vec::new();
-            for j in (i+1)..n {
-                let d = numtypes::Vec3d::set_sub(xyz.apos[j], xyz.apos[i]);
-                let rcut = radii[i] + radii[j] + 0.4;
-                let dist2 = d.norm2();
-                if dist2 < rcut * rcut {
-                    candidates.push((j, dist2));
-                }
-            }
-            candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-            for (j, _) in candidates.iter().take(4) {
-                bonds.push([i, *j]);
-            }
-        }
-
-        let rgba = self.renderer.render(self.thumb_size, &xyz.apos, &xyz.elems, &bonds, &self.params);
-        let img = egui::ColorImage::from_rgba_unmultiplied(
-            [self.thumb_size as usize, self.thumb_size as usize],
-            &rgba,
-        );
-        entry.thumbnail = Some(img);
-    }
+    println!("{}: {} molecules read, {} files not read", folder.display(), mols.len(), bad.len());
+    (mols, bad)
 }
 
-impl eframe::App for MolBrowserApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        // Render up to 4 thumbnails per frame to keep UI responsive
-        for _ in 0..4 {
-            self.render_next();
-        }
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
-
-        // Upload any new thumbnails to GPU textures
-        for entry in &mut self.entries {
-            if let Some(img) = &entry.thumbnail {
-                if entry.texture.is_none() {
-                    let tex = ctx.load_texture(&entry.name, img.clone(), egui::TextureOptions::LINEAR);
-                    entry.texture = Some(tex);
-                }
-            }
-        }
-
-        egui::TopBottomPanel::top("top_panel").show(&ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("MolBrowser");
-                ui.label(format!("Folder: {}", self.folder.display()));
-                ui.label(format!("Files: {}", self.entries.len()));
-                ui.label(format!("Rendered: {} / {}", self.next_to_render, self.entries.len()));
-            });
-        });
-
-        egui::CentralPanel::default().show(&ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let thumb_w = self.thumb_size as f32;
-                let spacing = 8.0;
-                let available_w = ui.available_width();
-                let cols = ((available_w + spacing) / (thumb_w + spacing)).floor() as usize;
-                let cols = cols.max(1);
-
-                for chunk in self.entries.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        for entry in chunk {
-                            ui.vertical(|ui| {
-                                let size = egui::vec2(thumb_w, thumb_w);
-                                if let Some(texture) = &entry.texture {
-                                    ui.image(texture);
-                                } else {
-                                    ui.allocate_space(size);
-                                }
-                                ui.label(&entry.name);
-                                ui.label(format!("{} atoms", entry.natoms));
-                            });
-                            ui.add_space(spacing);
-                        }
-                    });
-                    ui.add_space(spacing);
-                }
-            });
-        });
-    }
+/// First of the places where the folder may be: as given, relative to the workspace, beside the executable.
+fn find_dir(rel: &Path, has: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().expect("path of the executable");
+    [PathBuf::new(), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")].into_iter().chain(exe.ancestors().skip(1).take(5).map(PathBuf::from)).map(|d| d.join(rel)).find(|d| d.join(has).exists())
 }
-
-// ------------------------------------------------------------------
-// Main
-// ------------------------------------------------------------------
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let workspace_root = PathBuf::from(std::env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let folder = args.get(1).map(PathBuf::from).unwrap_or_else(|| {
-        // Try to find data/xyz relative to executable or workspace
-        let exe = std::env::current_exe().unwrap();
-        let mut p = exe.parent().unwrap().to_path_buf();
-        for _ in 0..4 {
-            let candidate = p.join("data/xyz");
-            if candidate.exists() { return candidate; }
-            if !p.pop() { break; }
-        }
-        PathBuf::from("data/xyz")
-    });
-    // If provided path doesn't exist, try relative to workspace root
-    let folder = if folder.exists() {
-        folder
-    } else {
-        let candidate = workspace_root.join(&folder);
-        if candidate.exists() {
-            println!("DEBUG: resolved folder to workspace root: {:?}", candidate);
-            candidate
-        } else {
-            println!("DEBUG: folder {:?} not found; using as-is", folder);
-            folder
-        }
-    };
+    let folder = app_args().first().map_or(PathBuf::from("data/xyz"), PathBuf::from);
+    let folder = find_dir(&folder, "").unwrap_or_else(|| panic!("folder {} not found, neither here nor in the workspace", folder.display()));
+    let dat = Some(folder.join("..")).filter(|d| d.join("ElementTypes.dat").exists()).or_else(|| find_dir(Path::new("data"), "ElementTypes.dat")).expect("data/ElementTypes.dat (radii and colours of elements) not found");
+    let mut params = Params::new(); params.load_element_types(dat.join("ElementTypes.dat"));
+    let (mols, bad) = load_folder(&folder, &params);
+    assert!(!mols.is_empty(), "no molecules in {}: {bad:?}", folder.display());
 
-    // Load params
-    let manifest_dir = PathBuf::from(std::env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.join("../../..");
-    let dat_dir = if folder.join("../AtomTypes.dat").exists() {
-        folder.join("..")
-    } else if workspace_root.join("data/AtomTypes.dat").exists() {
-        workspace_root.join("data")
-    } else {
-        // Try workspace root from executable
-        let mut p = std::env::current_exe().unwrap();
-        for _ in 0..5 {
-            let candidate = p.join("data");
-            if candidate.join("AtomTypes.dat").exists() { break; }
-            if !p.pop() { break; }
-        }
-        p.join("data")
-    };
+    let mut win = Window::from_args("MolBrowser", 1200, 800); let gl = win.gl.clone(); let mut gui = Gui::new(&gl);
+    let (mut small, mut large) = (GraphView::new(&gl, gui.font()), GraphView::new(&gl, gui.font()));
+    let (mut cam, mut tile_cam) = (Camera::new(), Camera::new());
+    let atlas = Rc::new(Atlas::new(&gl, [128, 128], 400, rgb(0x14141F)));
+    let p = gui.window(&format!("{}: {} molecules", folder.display(), mols.len()), 0, 0, 640); gui.dock(p, gui::Side::Left, 700);
+    let find = gui.text(p, "filter (Enter)", ""); let info = gui.label(p, ""); let tiles = gui.tiles(p, &[], &atlas, 0, false);
+    if !bad.is_empty() { let q = gui.window(&format!("{} files not read", bad.len()), 0, 0, 400); gui.dock(q, gui::Side::Bottom, 110); gui.list(q, &bad.iter().map(|s| s.as_str()).collect::<Vec<_>>(), 0, false); }
 
-    let mut params = Params::new();
-    if dat_dir.join("ElementTypes.dat").exists() {
-        params.load_element_types(dat_dir.join("ElementTypes.dat"));
-        params.load_atom_types(dat_dir.join("AtomTypes.dat"));
-        params.load_bond_types(dat_dir.join("BondTypes.dat"));
-        params.load_angle_types(dat_dir.join("AngleTypes.dat"));
-        if dat_dir.join("DihedralTypes.dat").exists() {
-            params.load_dihedral_types(dat_dir.join("DihedralTypes.dat"));
+    let mut shown: Vec<usize> = (0..mols.len()).collect(); let (mut sel, mut mods, mut new_list, mut new_mol) = (0, 0, true, true);
+    while win.pump(!gui.needs_redraw() && !new_list && !new_mol) {
+        for e in std::mem::take(&mut win.events) {
+            if let Event::KeyDown { mods: m, .. } | Event::KeyUp { mods: m, .. } = e { mods = m; }
+            if !gui.handle(&e) { cam_mouse(&mut cam, &e, mods); }
         }
-        println!("Loaded {} elements, {} atom types", params.elements.len(), params.atom_types.len());
-    } else {
-        println!("WARNING: .dat files not found in {:?}", dat_dir);
+        for e in gui.events() { match e {
+            Ev::Text(i, s) if i == find => { let s = s.to_lowercase(); shown = (0..mols.len()).filter(|&i| mols[i].name.to_lowercase().contains(&s)).collect(); sel = 0; new_list = true; }
+            Ev::Select(i, k) if i == tiles => { sel = k; new_mol = true; }
+            _ => {}
+        } }
+        if new_list {
+            new_list = false; new_mol = true; atlas.clear();
+            let names: Vec<String> = shown.iter().map(|&i| format!("{} ({})", mols[i].name, mols[i].elems.len())).collect();
+            gui.set_items(tiles, &names.iter().map(|s| s.as_str()).collect::<Vec<_>>()); if !shown.is_empty() { gui.select(tiles, sel); }
+        }
+        cam.viewport(gui.free_rect());
+        if new_mol {
+            new_mol = false;
+            if let Some(&i) = shown.get(sel) {
+                let m = &mols[i]; m.pic.show(&mut large); large.set_labels(m.elems.iter().enumerate().filter(|e| e.1 != "H").map(|(i, e)| (i, e.as_str())));
+                cam.align(&m.pic.balls); cam.zoom *= 1.25;
+                gui.set_label(info, &format!("{} of {} shown; {}: {} atoms, {} bonds", shown.len(), mols.len(), m.name, m.elems.len(), m.nbond));
+            } else { gui.set_label(info, "nothing found"); }
+        }
+        gui.draw_tiles(tiles, |k, r| mols[shown[k]].pic.thumbnail(&mut small, &mut tile_cam, r));
+        win.begin(rgb(0x1C2026)); if !shown.is_empty() { large.draw(&cam); } gui.draw(); win.swap();
     }
-
-    let renderer = MolThumbnailer::new();
-
-    let app = MolBrowserApp::new(folder, params, renderer, 128);
-
-    let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 800.0]),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "MolBrowser",
-        native_options,
-        Box::new(|_cc| Ok(Box::new(app))),
-    ).unwrap();
 }

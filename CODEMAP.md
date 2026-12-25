@@ -41,10 +41,9 @@ SurfMol/
 ### Members
 
 ```
-crates/libs/   (12 library crates, no binary targets)
+crates/libs/   (10 library crates, no binary targets)
   numtypes, numcore, moltopo, pgraph, spacc,
-  molff, oclff, surfff, surfmol,
-  molrender, molgui
+  molff, oclff, surfff, surfmol, molgui
 
 crates/apps/   (4 binary crates)
   buildff, molengine, editor, molbrowser
@@ -61,7 +60,7 @@ crates/apps/   (4 binary crates)
       ↓            ↓              ↘
   moltopo ←── molff ←── surfmol
       ↘       ↗         ↗
-       molrender ← molgui
+       molgui (→ slimgl)
       ↗
    surfff
    ↓
@@ -71,8 +70,8 @@ crates/apps/   (4 binary crates)
 Apps depend on libs:
 - `buildff` → moltopo, numcore
 - `molengine` → surfmol, molff, moltopo, numcore
-- `editor` → surfmol, molff, surfff, moltopo, numcore, molgui, molrender, **spacc** (for `aabb_edges` visualization). Second bin **`src/bin/rarff2d_view.rs`** — interactive rarff2d sandbox (drag atoms + live probe-potential E-map). Third bin **`src/bin/raff3d_view.rs`** — interactive 3D reactive-RAFF sandbox (quaternion rigid atoms, emergent bonds, Rhai `raff3d_*.rhai` scenes).
-- `molbrowser` → moltopo, numcore, molgui, molrender
+- `editor` → surfmol, molff, surfff, moltopo, numcore, molgui, slimgl, **spacc** (`Grid3` in `raff3d_view`). Second bin **`src/bin/rarff2d_view.rs`** — interactive rarff2d sandbox (drag atoms + live probe-potential E-map). Third bin **`src/bin/raff3d_view.rs`** — interactive 3D reactive-RAFF sandbox (quaternion rigid atoms, emergent bonds, Rhai `raff3d_*.rhai` scenes).
+- `molbrowser` → moltopo, molgui, slimgl
 
 **Note:** `molff` now depends on `spacc` (for `BroadPhase` struct using `broad_phase_pairs` + `fit_range_aabbs`).
 
@@ -80,24 +79,15 @@ Apps depend on libs:
 
 | Crate | Version | Notes |
 |-------|---------|-------|
-| `eframe` | 0.34 | `default-features=false`, `features=["default_fonts","wgpu","wayland","x11"]` |
-| `egui` | 0.34 | Immediate-mode GUI |
-| `egui-winit` | 0.34 | `default-features=false`, `features=["wayland","x11","links"]` |
-| `egui-wgpu` | 0.34 | egui ↔ wgpu backend |
+| `slimgl` | git, pinned `rev` | **All graphics and GUI**: window, input, widgets, camera, drawing (SDL2 + OpenGL 3.3, no Rust dependencies). Own library, https://github.com/ProkopHapala/slimgl |
 | `ndarray` | 0.16 | **Currently unused in source** — listed in `molff` and `molengine` Cargo.toml but no `use ndarray` in any `src/`. Candidate for removal. |
 | `rand` | 0.8 | RNG |
 | `ocl` | 0.19 | **OpenCL bindings — chosen crate** (see `DESIGN_GOALS.md` §10) |
-| `wgpu` | 29 | GPU compute/graphics |
-| `pollster` | 0.4 | Async runtime (block_on) |
 | `bytemuck` | 1.21 | `features=["derive"]` — zero-cost casts for GPU buffers |
-| `winit` | 0.30 | Windowing |
-| `glam` | 0.29 | **Under review** — used for `Quat`/`Vec2`/`Vec3` in `editor`, `molgui` (`trackball`, `gizmos`), and `molbrowser` Cargo.toml. Can be replaced by `numtypes::Vec2f`/`Vec3f`/`Vec4f` + `qmul` once `numtypes` quaternion helpers mature. |
 | `serde` | 1.0 | `features=["derive"]` — serialization |
 | `serde_json` | 1.0 | JSON I/O |
 | `rhai` | 1.19 | Scripting (molengine) |
 | `clap` | 4.5 | `features=["derive"]` — CLI parsing |
-| `image` | 0.25 | `default-features=false`, `features=["png"]` — PNG I/O (dev-dep in molrender, dep in molgui) |
-| `arboard` | 3.6 | `default-features=false` — clipboard (molgui, editor) |
 
 ### Build profiles
 
@@ -141,7 +131,7 @@ Ported from `blood_of_civilization/doc/AGENTS/notes/Memory_Issues/reduce_target_
 | `src/molecular.rs` | 165 | `Atoms` (static: natoms, atypes, apos, neighs, neigh_bs; `make_neigh_bs()`), `DynamicAtoms` (Atoms + fapos + vapos; `move_atom_md()`, `run_md()`, `clean_force/velocity`). **SSOT for atomic state.** |
 | `src/builder.rs` | 599 | `Builder` — slot-based molecular graph with generational handles (`AtomH`, `BondH`), soft/hard remove, `cleanup_dead()`, `bake()` → `Topology`. Hex grid editing (`honeycomb_ring_nodes`, `snap_to_node`, `add_hex_ring`). `from_positions_cutoff()`, `from_positions_and_radii()`. |
 | `src/params.rs` | 664 | `Params` — loads `ElementTypes.dat`, `AtomTypes.dat`, `BondTypes.dat`, `AngleTypes.dat`, `DihedralTypes.dat`. Structs: `ElementType`, `AtomType`, `BondParam`, `AngleParam`, `DihedralParam`. Wildcard matching for angle/dihedral params. |
-| `src/assign_uff.rs` | 125 | `assign_uff_types()` — octet-rule hybridization → UFF suffix (_3/_R/_2/_1). Special cases: H_, nitro N_R/O_R, C=O O_2, alkyne C_1. |
+| `src/assign_uff.rs` | 184 | `assign_uff_types()` — octet-rule hybridization → UFF suffix (_3/_R/_2/_1). Special cases: H_, nitro N_R/O_R, C=O O_2, alkyne C_1, conjugated N_R. `uff_bond_orders()` — bond orders from types and topology. |
 | `src/export.rs` | 74 | `TopologyData` (serde), `Topology::export_json()`, `import_json()`. TODO: .npy export. |
 | `src/xyz.rs` | 48 | `XyzSystem`, `read_xyz()`, `write_xyz_frame()` — XYZ file I/O. |
 
@@ -232,35 +222,17 @@ Ported from `blood_of_civilization/doc/AGENTS/notes/Memory_Issues/reduce_target_
 | `src/mol_world.rs` | 165 | `MolWorld` — orchestrator. `BondedFFMode::{Uff, RigidSp3, Raff}`. Owns `DynamicAtoms`, `Uff`, `RigidSp3FF`, optional `NonBondedFF`, optional `SurfaceFolded`. `eval_forces()`, **`eval_forces_broad(bp)`** (AABB-culled), `run_md()`, `move_atom_md()`. **`setup_uff_params(params, types)`** — fills all 4 UFF param arrays from `.dat` files + UFF formulas (ports FireCore `assignUFFparams`). **`set_dummy_params()`** — bond-only testing setup. |
 | `src/import.rs` | 13 | `load_topology_from_json()` → `(Uff, Vec<String>)`. **Note:** returns `Uff` with zero params — caller must call `setup_uff_params` before `eval_forces`. |
 
-### `molrender` (`crates/libs/molrender/`, 939 LOC)
-*wgpu rendering primitives. No simulation logic. WGSL shaders inline.*
-
-| File | LOC | Contents |
-|------|-----|----------|
-| `src/lib.rs` | 154 | Crate root + `ThumbnailRenderer` — offscreen wgpu renderer. Auto-fitting ortho camera. RGBA readback. |
-| `src/impostor.rs` | 363 | `ImpostorRenderer` — raytraced sphere impostors (WGSL inline). `AtomInstance`, `CameraData`. Uses `numtypes::Vec3f`/`Mat4f` for camera math. |
-| `src/line_renderer.rs` | 191 | `LineRenderer` — line segments (WGSL inline). `LineVertex`. |
-| `src/surface_renderer.rs` | 229 | `SurfaceRenderer` — textured quad for surface potential (WGSL inline). |
-| `tests/debug_simple.rs` | — | Single-atom render debug. |
-| `tests/debug_single.rs` | — | Single-atom render with full params. |
-| `tests/debug_eico.rs` | 69 | Eicosanediol thumbnail debug. |
-| `tests/impostor_single.rs` | 112 | Direct ImpostorRenderer test (known GPU headless failure). |
-| `tests/render_all.rs` | 74 | Render all XYZ thumbnails. |
-| `tests/render_thumbs.rs` | 69 | Sample thumbnail render. |
-
-### `molgui` (`crates/libs/molgui/`, 795 LOC)
-*GUI support: trackball camera, thumbnailer, Kekule editor, clipboard.*
+### `molgui` (`crates/libs/molgui/`, 435 LOC)
+*Molecular GUI parts on slimgl: Kekule editor, molecule pictures, mouse and picking glue.*
 
 | File | LOC | Contents |
 |------|-----|----------|
 | `src/lib.rs` | 1 | Crate root: `pub mod gui;` |
-| `src/gui/mod.rs` | 4 | `pub mod gizmos; kekule_editor; thumbnailer; trackball; clipboard;` |
-| `src/gui/gizmos.rs` | — | `make_bond_segments()` — multi-segment bond line generation. |
+| `src/gui/mod.rs` | 4 | `pub mod kekule_editor; thumbnailer; view;` |
+| `src/gui/view.rs` | 61 | `cam_mouse`, `mouse_z0`, `mouse_at_depth`, `spring_ray`, `ProbeMap` (probe-atom energy on a plane), `app_args`, conversions `v3`/`v3d`/`rgba`. |
 | `src/gui/kekule_editor.rs` | 338 | `KekuleEditor` — hex-grid molecular editor. `EditMode`, `collect_hex_grid_points()`, `collect_builder_bonds/atoms()`, `export_xyz()`, `element_color()`. |
-| `src/gui/thumbnailer.rs` | 234 | `MolThumbnailer` — wraps `ImpostorRenderer` + `LineRenderer` for egui thumbnail textures. PCA alignment via `numcore::math::linalg::symmetric_eigen_3x3`. |
-| `src/gui/trackball.rs` | 61 | `TrackballCam` — orbit camera (target, rotation Quat, zoom, lerp). **Column-major orthographic projection** (fixed fisheye bug 2026-09-28). |
-| `src/gui/clipboard.rs` | — | `Clipboard` — arboard wrapper. `inject_cut_copy_if_needed`, `inject_paste_if_needed`, `handle_output_commands`. Replaces egui-winit's clipboard feature. |
-| `tests/test_thumb.rs` | — | MolThumbnailer integration test (saves PNG via `image` crate). |
+| `src/gui/thumbnailer.rs` | 32 | `bonds_by_radii`, `MolPic` — picture of a static molecule, `thumbnail` along its principal axes. |
+| `tests/test_thumb.rs` | 63 | Sphere area, pictures of all `data/xyz` (`debug/molgui_thumbs/all.png`), picking and mouse spring, in a hidden window. |
 
 ### `buildff` (`crates/apps/buildff/`, 240 LOC)
 *CLI builder: XYZ → topology → UFF type assignment → `TopologyData` JSON or binary export. Stateless, no forcefield evaluation. Consumed by `molengine`.*
@@ -276,19 +248,22 @@ Ported from `blood_of_civilization/doc/AGENTS/notes/Memory_Issues/reduce_target_
 |------|-----|----------|
 | `src/main.rs` | 410 | Rhai-scripted MD/relaxation. `SimulationEngine` wraps `MolWorld` + optional RAFF state (`RaffState`/`RaffTopology`/`RaffConfig`/`NbConfig`/`FireState`) in `Arc<Mutex>`. **UFF API:** `load_topology`, `setup_uff_params`, `eval_forces`, `step_md`, `relax`, `get_natoms`. **RAFF API:** `setup_raff` (builds RaffTopology from UFF bonds + ARAP port geometry), `set_raff_solver`/`set_raff_orient`/`set_raff_dt`/`set_raff_damping`/`set_raff_iters`/`set_raff_hb`/`set_raff_pd_inertia`/`set_raff_vel_reset`/`set_raff_box`/`set_raff_nb`/`set_raff_charges`, `raff_step`/`raff_relax`/`get_raff_energy`/`get_raff_pos`/`save_raff_xyz`. `build_raff_from_world` helper mirrors editor's pipeline. See [`/userguide/raff.md`](/userguide/raff.md) §CLI usage. |
 
-### `editor` (`crates/apps/editor/`, 1700 LOC)
-*Interactive molecular editor and on-surface MD simulator. wgpu + egui + winit. Supports UFF / RigidSp3 / RAFF forcefield modes with 6 RAFF solver modes (ForceMD, InertialReset, FIRE, PBD, XPBD, Projective). See [`/userguide/editor.md`](/userguide/editor.md) and [`/userguide/raff.md`](/userguide/raff.md) for end-user guides.*
+### `editor` (`crates/apps/editor/`, 1860 LOC)
+*Interactive molecular editor and on-surface MD simulator on slimgl. Supports UFF / RigidSp3 / RAFF forcefield modes with 6 RAFF solver modes (ForceMD, InertialReset, FIRE, PBD, XPBD, Projective). See [`/userguide/editor.md`](/userguide/editor.md) and [`/userguide/raff.md`](/userguide/raff.md) for end-user guides.*
 
 | File | LOC | Contents |
 |------|-----|----------|
-| `src/main.rs` | 1700 | 3D molecular editor. TrackballCam, atom picking (ray-sphere), bond/port drawing, hex-grid Kekule editing, MD relaxation (Uff/RigidSp3/Raff + NonBonded + NaCl surface), RAFF integration with all 6 solver modes (`RaffSolverMode` enum, `do_raff_step` dispatches to `step_force_md`/`step_inertial_reset`/`step_fire`/`step_position_based`), harmonic box constraint (`BoxCfg`, `--box` CLI), spring drag, 2D constraint, pinning, port sync, surface potential visualization, atom-scale CLI/GUI, clipboard support. **Multi-molecule loading** (`--nmols N`, `--layout lattice\|random`), **AABB broad-phase collision** (`BroadPhase` struct, `eval_forces_broad`/`eval_nonbonded_broad`), **AABB visualization** (`--show-aabb`). CLI: `--raff`, `--raff-solver`, `--raff-orient`, `--raff-iters`, `--raff-pd-inertia`, `--raff-vel-reset`, `--raff-hb`, `--box`, `--box-min`, `--box-max`, `--box-k`, `--2d`, `--atom-scale`, `--nmols`, `--layout`, `--show-aabb`, `--perFrame`, `--dt`. |
+| `src/scenes.rs` | 45 | Shared by the two viewers: list of Rhai scenes, `Rng`, `eatom_color`. |
+| `src/bin/rarff2d_view.rs` | 411 | 2D reactive-FF sandbox. |
+| `src/bin/raff3d_view.rs` | 490 | 3D reactive-RAFF sandbox. |
+| `src/main.rs` | 911 | 3D molecular editor. Atom picking (ray-sphere), bond/port drawing, hex-grid Kekule editing, MD relaxation (Uff/RigidSp3/Raff + NonBonded + NaCl surface), RAFF integration with all 6 solver modes (`RaffSolverMode` enum, `do_raff_step` dispatches to `step_force_md`/`step_inertial_reset`/`step_fire`/`step_position_based`), harmonic box constraint (`BoxCfg`, `--box` CLI), spring drag, 2D constraint, pinning, port sync, surface potential visualization, atom-scale CLI/GUI. **Multi-molecule loading** (`--nmols N`, `--layout lattice\|random`), **AABB broad-phase collision** (`BroadPhase` struct, `eval_forces_broad`/`eval_nonbonded_broad`), **AABB visualization** (`--show-aabb`). CLI: `--raff`, `--raff-solver`, `--raff-orient`, `--raff-iters`, `--raff-pd-inertia`, `--raff-vel-reset`, `--raff-hb`, `--box`, `--box-min`, `--box-max`, `--box-k`, `--2d`, `--atom-scale`, `--nmols`, `--layout`, `--show-aabb`, `--perFrame`, `--dt`, `--run`, `--shot`. |
 
-### `molbrowser` (`crates/apps/molbrowser/`, 250 LOC)
-*Gallery browser for XYZ molecule files. eframe (egui).*
+### `molbrowser` (`crates/apps/molbrowser/`, 82 LOC)
+*Browser of XYZ molecule files on slimgl.*
 
 | File | LOC | Contents |
 |------|-----|----------|
-| `src/main.rs` | 250 | `MolBrowserApp` — XYZ directory browser with egui thumbnail grid. Batched GPU thumbnail generation with PCA alignment, responsive grid layout, incremental loading. |
+| `src/main.rs` | 82 | Tiles drawn on demand, name filter, larger view of the selected molecule, list of unreadable files. |
 
 ## 4. OpenCL kernels (`opencl/`)
 
@@ -358,7 +333,7 @@ cargo run -p molengine -- --script examples/relax.rhai       # Rhai MD engine
 # Test
 cargo test                               # all tests
 cargo test -p molff                      # forcefield tests
-cargo test -p molrender                  # render tests
+cargo test -p molgui                     # drawing and picking (needs a display or xvfb-run)
 cargo test -p numtypes -p pgraph -p spacc  # data-layout + graph/spatial tests
 
 # Check
@@ -397,9 +372,8 @@ cargo clippy --workspace                 # lints
 | `MolWorld` | surfmol | Coordinator: DynamicAtoms + Uff + RigidSp3FF + optional NonBondedFF/SurfaceFolded |
 | `Rarff2d` | molff | **RARFF-2D** rod-free reactive pair FF: gated Morse `E=a(e²−2e·g_i·g_j)`, `Ring2d` + **`Bond2d`** (2-port midpoint entity, `bond_esite` occupancy readout) entities, `InterMask` channels, `step_md`/`step_gd`/`step_entities_md`, `relax`/`relax_entities`, `fd_check`, `field_at`, `emerged_bonds`, `arena`, `eatom` consistency map. ctypes API in `ffi_rarff2d.rs` → `libmolff.so`. 2D CPU prototype for invAFM repair. See `/doc/topical_audit/rarff2d.md` + `/notes/designs/2026-10-07_bond2d_entity_pic_loss.md`. |
 | `Buckets` | spacc | Spatial hashing (count→prefix→scatter); replaces `molff::uff::Buckets` long-term |
-| `AtomInstance`, `CameraData` | molrender | GPU vertex/uniform layouts (match WGSL structs) |
-| `ImpostorRenderer`, `LineRenderer`, `SurfaceRenderer` | molrender | wgpu render pipelines |
-| `TrackballCam`, `KekuleEditor`, `MolThumbnailer`, `Clipboard` | molgui | GUI utilities |
+| `KekuleEditor`, `MolPic`, `ProbeMap` | molgui | GUI utilities |
+| `Window`, `Gui`, `Camera`, `GraphView`, `Lines`, `Field` | slimgl (external) | Window, widgets, camera, atoms and labels, lines, scalar map |
 
 ## 8. Parity references (C++ / Python)
 

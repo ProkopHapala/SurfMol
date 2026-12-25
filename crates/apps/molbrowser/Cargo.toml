@@ -10,12 +10,5 @@ path = "src/main.rs"
 
 [dependencies]
 moltopo = { workspace = true }
-numtypes = { workspace = true }
 molgui = { workspace = true }
-molrender = { workspace = true }
-wgpu = { workspace = true }
-pollster = { workspace = true }
-winit = { workspace = true }
-eframe = { workspace = true }
-egui = { workspace = true }
-glam = { workspace = true }
+slimgl = { workspace = true }

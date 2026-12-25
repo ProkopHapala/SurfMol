@@ -15,8 +15,8 @@ This guide covers the **six solver modes**, **two orientation strategies**, the 
 ## Prerequisites
 
 - Rust toolchain (stable, 2021 edition)
-- Linux with X11 or Wayland (for wgpu rendering)
-- GPU drivers (wgpu supports Vulkan, Metal, DX12 — on Linux typically Vulkan)
+- Linux with SDL2 (`sudo apt install libsdl2-dev`)
+- GPU driver with OpenGL 3.3
 
 ## Quick start
 

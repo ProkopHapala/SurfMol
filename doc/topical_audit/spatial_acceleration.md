@@ -44,7 +44,7 @@ Spatial acceleration is a separate concern from both graph data (`numtypes::grap
 | **Broad-phase pair finding** (`broad_phase_pairs`) | `spacc::aabb` | `NBFF::evalSortRange_BBs()` | Same O(N²) over clusters with margin-expanded AABB overlap. SurfMol returns sorted pairs; FireCore iterates inline. |
 | **AABB-overlap margin test** (`aabb_overlap_margin`) | `numtypes::spatial` | `RRsp3.cl:123-128` | Identical 6-comparison test with per-axis margin expansion. |
 | **Sphere-AABB overlap** (`aabb_sphere_overlap`) | `numtypes::spatial` | `Grid_dftb.py:240-244` | Point-to-AABB distance² < r². Used for ghost-atom tests. |
-| **Broad-phase non-bonded eval** (`eval_broad`) | `molff::nonbonded` | `NBFF.h` | **Parity verified** — `eval_broad` produces identical forces/energy as `eval` (O(N²)). 3 tests in `test_broad_phase.rs`. Energy doubled to match `eval`'s double-counted convention. |
+| **Broad-phase non-bonded eval** (`eval_broad`) | `molff::nonbonded` | `NBFF.h` | **Parity verified** — `eval_broad` produces identical forces/energy as `eval` (O(N²)). 3 tests in `test_broad_phase.rs`, exclusions of bonded pairs in `surfmol/tests/uff_benzene.rs` (some were missed until 2026-12-25). Each pair is counted once in the energy. |
 | Force assembly buckets | `molff::uff::Buckets` (private) | `UFF.h` | `molff` has its own `Buckets` not using `spacc`. Should migrate. |
 
 Tests: 8 tests in `spacc` (aabb contains/fit/range-fit/broad-phase-pairs, buckets basic/empty/skip-unassigned). 3 parity tests in `molff/tests/test_broad_phase.rs`. 5 tests in `numtypes` (aabb basic/overlap/overlap-margin/sphere-overlap, sym3). `test_rarff2d.rs::test_grid_parity` covers grid AND COG-group parity vs O(N²) (E/F/τ/eatom ~1e-13).

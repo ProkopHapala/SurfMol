@@ -28,7 +28,7 @@ Numerical algorithm crate with zero domain knowledge. It **does not re-export** 
 - Spatial acceleration → `spacc`
 - Anything chemistry-specific (elements, bonds, atoms) → `moltopo`
 - Anything forcefield-related (energy, forces) → `molff` / `surfff`
-- Anything rendering-related (shaders, pipelines) → `molrender`
+- Anything rendering-related (shaders, pipelines) → slimgl
 
 ## See also
 

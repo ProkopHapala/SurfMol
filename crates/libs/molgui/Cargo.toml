@@ -2,17 +2,9 @@
 name = "molgui"
 version = "0.1.0"
 edition = "2021"
-description = "GUI toolkit: TrackballCam, KekuleEditor, MolThumbnailer, gizmos"
+description = "Molecular GUI parts on slimgl: KekuleEditor, molecule pictures, camera and mouse glue"
 
 [dependencies]
-numcore = { workspace = true }
 numtypes = { workspace = true }
 moltopo = { workspace = true }
-molrender = { workspace = true }
-wgpu = { workspace = true }
-pollster = { workspace = true }
-glam = { workspace = true }
-egui = { workspace = true }
-arboard = { workspace = true }
-[dev-dependencies]
-image = { workspace = true }
+slimgl = { workspace = true }
