@@ -45,6 +45,7 @@ cargo run -p editor -- [file.xyz] [CLI flags]    # full control
 | `--run` | off | Start in simulation mode with the relaxation running |
 | `--shot out.png` | | Run hidden for `--frames N` frames, save the picture, print the energies and end; `--size WxH` sets the size |
 | `--raff` | off | Start in RAFF mode (simulation, not Kekule editor; show ports; enable non-bonded; disable surface; damping=0.1, per_frame=20) |
+| `--implicit FF` | off | Relax with large implicit steps; `FF`: `uff` / `mmff` / `raff` |
 | `--raff-solver MODE` | `forcemd` | RAFF solver: `forcemd` / `inertial` / `fire` / `pbd` / `xpbd` / `projective` |
 | `--raff-orient MODE` | `adiabatic` | RAFF orientation: `adiabatic` / `dynamic` |
 | `--raff-iters N` | `4` | Inner iterations for position-based solvers (PBD/XPBD/Projective) |
@@ -77,7 +78,8 @@ cargo run -p editor -- [file.xyz] [CLI flags]    # full control
 | `P` | Pin/unpin picked atom |
 | `C` | Reset camera |
 | `E` | Toggle Kekule editor panel |
-| `F` | Cycle bonded FF: Uff → RigidSp3 → RAFF |
+| `I` | Toggle large implicit steps: minimum usually in tens of steps, but hundreds when a molecule slides over the surface. Watch max\|F\| in the left panel. Pinned atoms and pulling by the mouse work. Not for RigidSp3 |
+| `F` | Cycle bonded FF: Uff → RigidSp3 → RAFF → MMFFsp3 |
 | `N` | Toggle non-bonded (LJ+Coulomb) |
 | `M` | Toggle surface FF (NaCl) |
 | `1`–`4` | Edit modes: Select / HexPaint / HexToggle / AtomDraw |
@@ -188,13 +190,14 @@ To use your own molecule, create an XYZ file:
 
 ## Forcefield modes
 
-The editor supports three bonded forcefield modes, cycled with the `F` key:
+The editor supports four bonded forcefield modes, cycled with the `F` key:
 
 | Mode | Description | When to use |
 |------|-------------|-------------|
 | **UFF** | Universal Force Field — explicit bonds, angles, dihedrals, inversions | General molecules, aromatic systems (sp2) |
 | **RigidSp3** | Legacy port-based rigid body (sp3 only) | Tetrahedral centers (CH4-like) |
 | **RAFF** | Rigid-Atom Force Field — port springs replace angles/dihedrals | Rigid-body dynamics, multi-molecule collision, GPU-ready |
+| **MMFFsp3** | Bonds, angles, pi-sigma and pi-pi terms with explicit pi vectors, no torsions; elements H, C, N, O | Conjugated molecules; only with large implicit steps (`I`) |
 
 RAFF mode is recommended for multi-molecule collision simulations. Start with `--raff` to enter RAFF mode directly.
 

@@ -15,6 +15,7 @@ Molecular input files and forcefield parameter files. **Read-only inputs** — d
 | Path | Contents |
 |------|----------|
 | `AtomTypes.dat`, `BondTypes.dat`, `AngleTypes.dat`, `DihedralTypes.dat`, `ElementTypes.dat` | UFF / element parameter tables. |
+| `AtomTypes_MMFFsp3.dat` | Atom types for MMFFsp3 (`molff::mmffsp3`), copy of FireCore `tests/tMMFF/epair/Paolos_Data/AtomTypes.dat`; differs from `AtomTypes.dat` in Asp, Ksp, Kpp and numbers of pi electrons. |
 | `mol/` | Molecules in `.mol` / `.mol2` format (benzene, cubane, adamantane, ...). |
 | `xyz/` | Molecules in `.xyz` format. |
 

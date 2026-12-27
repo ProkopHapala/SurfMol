@@ -16,6 +16,9 @@ pub struct AlignedVec<T, const A: usize> {
     cap: usize,
     _phantom: PhantomData<T>,
 }
+// Owns its memory exclusively, as Vec<T>; only the raw pointer hides it from the compiler.
+unsafe impl<T: Send, const A: usize> Send for AlignedVec<T, A> {}
+unsafe impl<T: Sync, const A: usize> Sync for AlignedVec<T, A> {}
 
 impl<T, const A: usize> AlignedVec<T, A> {
     /// Empty vector, dangling pointer.
@@ -134,6 +137,8 @@ impl<T, const A: usize> fmt::Debug for AlignedVec<T, A> {
         f.debug_struct("AlignedVec").field("len", &self.len).field("cap", &self.cap).field("align", &A).field("ptr", &self.ptr).finish()
     }
 }
+
+impl<T: Copy, const A: usize> Clone for AlignedVec<T, A> { fn clone(&self) -> Self { Self::from(self.as_slice()) } }
 
 impl<T: Copy, const A: usize> From<&[T]> for AlignedVec<T, A> {
     fn from(src: &[T]) -> Self {

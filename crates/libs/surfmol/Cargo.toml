@@ -11,3 +11,7 @@ molff = { workspace = true }
 surfff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+oclff = { workspace = true, optional = true }
+
+[features]
+opencl = ["dep:oclff"] # relaxation of many replicas on NVIDIA GPU, MolWorld::relax_replicas

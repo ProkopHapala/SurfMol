@@ -8,7 +8,7 @@ use surfff::{SurfaceFolded, SurfaceScratch};
 use molff::rigid_sp3::RigidSp3FF;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum BondedFFMode { Uff, RigidSp3, Raff }
+pub enum BondedFFMode { Uff, RigidSp3, Raff, Mmff } // Mmff lives in `relaxer` together with its pi vectors
 
 /// MolWorld orchestrates multiple forcefield engines for molecular dynamics.
 /// Does NOT own apos/fapos/vapos directly — those live in DynamicAtoms.
@@ -20,6 +20,9 @@ pub struct MolWorld {
     pub bonded_mode: BondedFFMode,
     pub nonbonded: Option<NonBondedFF>,
     pub surface: Option<SurfaceFolded>,
+    pub relaxer: Option<crate::relax::Relaxer>, // relaxation with large time steps, see relax.rs
+    pub relax_pool: Vec<crate::relax::Relaxer>, // its copies for many replicas, one per CPU thread
+    #[cfg(feature = "opencl")] pub relax_gpu: Option<crate::relax::RelaxGpu>, // the same for many replicas
 }
 
 impl MolWorld {
@@ -36,6 +39,8 @@ impl MolWorld {
             bonded_mode: BondedFFMode::RigidSp3,
             nonbonded: None,
             surface: None,
+            relaxer: None, relax_pool: Vec::new(),
+            #[cfg(feature = "opencl")] relax_gpu: None,
         }
     }
 
@@ -50,6 +55,8 @@ impl MolWorld {
             bonded_mode: BondedFFMode::RigidSp3,
             nonbonded: None,
             surface: None,
+            relaxer: None, relax_pool: Vec::new(),
+            #[cfg(feature = "opencl")] relax_gpu: None,
         }
     }
 
@@ -67,6 +74,7 @@ impl MolWorld {
             BondedFFMode::Uff => self.uff.eval_forces(apos, fapos, neighs, neigh_bs),
             BondedFFMode::RigidSp3 => (self.rigid_sp3.eval_forces(apos, fapos, &self.uff, neighs, neigh_bs), 0.0, 0.0, 0.0),
             BondedFFMode::Raff => (0.0, 0.0, 0.0, 0.0),  // RAFF driven externally by editor's do_relax_step
+            BondedFFMode::Mmff => { fapos.fill(numtypes::VEC3D_ZERO); (self.relaxer.as_mut().expect("MolWorld::eval_forces: MMFFsp3 needs setup_relax_mmff").eval_bonded(&apos[..natoms], fapos), 0.0, 0.0, 0.0) } // all terms together
         };
         let mut enb = 0.0;
         let mut es = 0.0;
@@ -98,6 +106,7 @@ impl MolWorld {
             BondedFFMode::Uff => self.uff.eval_forces(apos, fapos, neighs, neigh_bs),
             BondedFFMode::RigidSp3 => (self.rigid_sp3.eval_forces(apos, fapos, &self.uff, neighs, neigh_bs), 0.0, 0.0, 0.0),
             BondedFFMode::Raff => (0.0, 0.0, 0.0, 0.0),
+            BondedFFMode::Mmff => { fapos.fill(numtypes::VEC3D_ZERO); (self.relaxer.as_mut().expect("MolWorld::eval_forces_broad: MMFFsp3 needs setup_relax_mmff").eval_bonded(&apos[..natoms], fapos), 0.0, 0.0, 0.0) }
         };
         let mut enb = 0.0;
         let mut es = 0.0;
@@ -124,6 +133,7 @@ impl MolWorld {
                 self.rigid_sp3.move_atom_md(i, apos, fapos, vapos, &self.uff, neigh_bs, dt, flim, cdamp)
             }
             BondedFFMode::Raff => (0.0, 0.0, 0.0),  // RAFF integration done externally
+            BondedFFMode::Mmff => panic!("MolWorld::move_atom_md: explicit dynamics of MMFFsp3 is not implemented (pi vectors would not move), use relax or relax_step"),
         }
     }
 

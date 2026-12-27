@@ -13,6 +13,7 @@ impl Complex {
     }
 }
 
+#[derive(Clone)]
 pub struct SurfaceScratch {
     pub bx: Vec<f64>, pub by: Vec<f64>, pub bz: Vec<f64>,
     pub dbx: Vec<f64>, pub dby: Vec<f64>, pub dbz: Vec<f64>,
@@ -123,6 +124,7 @@ impl SurfaceScratch {
 
 /// Folded surface potential with tensor-product separable basis.
 /// Uses complex recurrence for harmonics: O(1) sin/cos per dimension instead of O(N_harmonics).
+#[derive(Clone)]
 pub struct SurfaceFolded {
     // 2D lattice vectors (ax,bx,ay,by) where a=(ax,ay), b=(bx,by)
     pub ax: f64, pub bx: f64, pub ay: f64, pub by: f64,
@@ -274,7 +276,10 @@ impl SurfaceFolded {
 
     /// Evaluate energy and force for one atom using reusable scratch buffers (no per-atom allocations).
     /// plq = [Pauli, London, Q, Hb] precomputed per-atom coefficients.
-    #[inline(always)] pub fn eval_atom_scratch(&self, pos: Vec3d, plq: [f64; 4], s: &mut SurfaceScratch) -> (f64, Vec3d) {
+    #[inline(always)] pub fn eval_atom_scratch(&self, pos: Vec3d, plq: [f64; 4], s: &mut SurfaceScratch) -> (f64, Vec3d) { let (e, f, _) = self.eval_atom_zz(pos, plq, s); (e, f) }
+
+    /// As `eval_atom_scratch`, and the curvature d²E/dz² (stiffness of the wall for implicit solvers).
+    #[inline(always)] pub fn eval_atom_zz(&self, pos: Vec3d, plq: [f64; 4], s: &mut SurfaceScratch) -> (f64, Vec3d, f64) {
         let u = self.inv_ax * pos.x + self.inv_ay * pos.y;
         let v = self.inv_bx * pos.x + self.inv_by * pos.y;
         let u = u - u.floor();
@@ -289,10 +294,12 @@ impl SurfaceFolded {
         let mut dEdu = 0.0;
         let mut dEdv = 0.0;
         let mut dEdz = 0.0;
+        let mut ezz = 0.0;
 
         for iz in 0..self.nz {
             let bz_iz = s.bz[iz];
             let dbz_iz = s.dbz[iz];
+            let dEdz0 = dEdz;
             for iy in 0..self.ny {
                 let by_iy = s.by[iy];
                 let dby_iy = s.dby[iy];
@@ -310,13 +317,14 @@ impl SurfaceFolded {
                     dEdz   += c * (bx_ix * dbz_by);
                 }
             }
+            ezz -= self.kz[iz] * (dEdz - dEdz0); // each basis function is exp(-kz (z-z0))
         }
 
         let fx = -(dEdu * self.inv_ax + dEdv * self.inv_bx);
         let fy = -(dEdu * self.inv_ay + dEdv * self.inv_by);
         let fz = -dEdz;
 
-        (e_tot, Vec3d::new(fx, fy, fz))
+        (e_tot, Vec3d::new(fx, fy, fz), ezz)
     }
 
     /// Evaluate for all atoms, accumulate forces into `fapos`

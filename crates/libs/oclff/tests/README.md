@@ -12,6 +12,12 @@ Integration tests for the `oclff` crate. Run with `cargo test -p oclff`.
 
 ## Test files
 
+### `test_stiff_cl.rs` — relaxation with large steps
+
+`StiffOcl` (f32) vs `molff::stiff_relax` (f64), 6 molecules × 3 forcefields, half of them on a surface. `steps_*`: forces (< 1e-4 eV/Å) and one outer step (< 1e-4 Å, eV). `minima_*`: 80 replicas on 32 lanes, final forces evaluated again by the CPU (< 2e-3 eV/Å). `fixed_queue_nmax`: fixed atoms, independence of lane, report of non-converged replicas. Needs an NVIDIA GPU. The same through `MolWorld`: `surfmol/tests/relax_mol_world.rs`.
+
+---
+
 ### `test_uff_cl.rs` — UFF OpenCL bond parity
 
 **What it tests:** `UffOcl::eval_bonds` (GPU) vs `molff::uff::Uff::eval_atom_bonds` (CPU) for a simple H₂ molecule.

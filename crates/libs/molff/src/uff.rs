@@ -4,7 +4,7 @@ use numtypes::AlignedVec;
 use moltopo::topology::Topology;
 use moltopo::params::{Params, uff_bond_length, uff_bond_k, uff_angle_sp3, KCAL_TO_EV};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Buckets {
     pub cell_ns: Vec<i32>,
     pub cell_i0s: Vec<i32>,
@@ -41,6 +41,7 @@ impl Buckets {
     }
 }
 
+#[derive(Clone)]
 pub struct Uff {
     pub natoms: i32,
     pub nbonds: i32,

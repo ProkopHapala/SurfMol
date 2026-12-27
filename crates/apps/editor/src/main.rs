@@ -5,6 +5,8 @@ use surfmol::mol_world::{BondedFFMode, MolWorld};
 use molff::nonbonded::{NonBondedFF, BroadPhase};
 use molff::raff::{RaffState, RaffTopology, RaffConfig, NbConfig, NbParams, OrientMode, DynMode, PosSolver, FireState, BoxCfg,
     eval_port_forces, quat_conj, step_force_md, step_inertial_reset, step_fire, step_position_based};
+use molff::stiff_relax::StiffCfg;
+use surfmol::relax::load_mmff_params;
 use numtypes::Vec3d;
 use moltopo::xyz;
 use moltopo::assign_uff;
@@ -54,12 +56,12 @@ const POT_RAMP: slimgl::field::Ramp = &[0xFF0000FF, 0xFFFFFFFF, 0xFFFF0000];
 enum LabelMode { None, AtomNumber, AtomType, Charge, ElementName }
 
 const LABEL_MODES: [LabelMode; 5] = [LabelMode::None, LabelMode::AtomNumber, LabelMode::AtomType, LabelMode::Charge, LabelMode::ElementName];
-const BONDED_MODES: [BondedFFMode; 3] = [BondedFFMode::Uff, BondedFFMode::RigidSp3, BondedFFMode::Raff];
+const BONDED_MODES: [BondedFFMode; 4] = [BondedFFMode::Uff, BondedFFMode::RigidSp3, BondedFFMode::Raff, BondedFFMode::Mmff];
 const ORIENT_MODES: [OrientMode; 2] = [OrientMode::Adiabatic, OrientMode::Dynamic];
 const EDIT_MODES: [EditMode; 4] = [EditMode::Select, EditMode::HexPaint, EditMode::HexToggle, EditMode::AtomDraw];
 const ATOM_TYPES: [AtomType; 4] = [AtomType::C, AtomType::N, AtomType::O, AtomType::H];
 
-const HELP: [&str; 32] = [
+const HELP: [&str; 34] = [
     "LMB click   pick/unpick atom (Select)",
     "            hex paint/toggle/atom (Edit)",
     "picked atom is pulled to the mouse (sim)",
@@ -77,7 +79,8 @@ const HELP: [&str; 32] = [
     "ESC         unpick",
     "C           reset camera",
     "T           toggle ports",
-    "F           bonded FF: Uff>RigidSp3>RAFF",
+    "F           Uff>RigidSp3>RAFF>MMFFsp3",
+    "I           relax with large implicit steps",
     "L           cycle label mode",
     "K           toggle labels",
     "D           toggle debug cursor",
@@ -88,6 +91,7 @@ const HELP: [&str; 32] = [
     "- +         fewer/more iters per frame",
     "CLI: --raff --2d  RAFF mode, 2D plane",
     "     --run        start relaxing",
+    "     --implicit uff|mmff|raff",
     "     --nmols N  --layout lattice|random",
     "     --show-aabb  --atom-scale S",
     "     [file.xyz]",
@@ -125,6 +129,7 @@ struct App {
     broad_phase: Option<BroadPhase>,  // None = O(N²) all-pairs; Some = AABB-culled
     show_aabb: bool,  // render cluster bounding boxes
     n_clusters: usize,  // number of molecules (clusters)
+    implicit: bool, fmax: f64, dat_dir: PathBuf,  // relaxation with large time steps; directory with parameters
 }
 
 /// UFF parameters by atom types (C_R, H_, ...), not by elements. `setup_uff_params` switches off terms of unknown types, so these are refused here.
@@ -142,6 +147,7 @@ impl App {
         let mut nmols: usize = 2; let mut layout = "lattice".to_string(); let mut spacing: f64 = 12.0;
         let mut group_size: usize = GROUP_SIZE_DEFAULT; let mut per_frame: i32 = PER_FRAME; let mut dt: f64 = 0.02;
         let mut flag_raff = false; let mut flag_2d = false; let mut flag_run = false; let mut flag_show_aabb = false; let mut atom_scale: f32 = ATOM_SCALE;
+        let mut flag_implicit: Option<BondedFFMode> = None;
         let mut flag_raff_solver = RaffSolverMode::ForceMD;
         let mut flag_raff_orient = OrientMode::Adiabatic;
         let mut flag_raff_iters: usize = 4;
@@ -157,6 +163,7 @@ impl App {
             "--raff" => { flag_raff = true; },
             "--2d" => { flag_2d = true; },
             "--run" => { flag_run = true; },
+            "--implicit" => { flag_implicit = Some(match it.next().map(|s| s.as_str()) { Some("uff") => BondedFFMode::Uff, Some("mmff") => BondedFFMode::Mmff, Some("raff") => BondedFFMode::Raff, o => panic!("--implicit needs uff, mmff or raff, got {o:?}") }); },
             "--show-aabb" => { flag_show_aabb = true; },
             "--atom-scale" => { atom_scale = it.next().unwrap_or(&"0.25".to_string()).parse().unwrap_or(ATOM_SCALE); },
             "--nmols" => { nmols = it.next().unwrap_or(&"2".to_string()).parse().unwrap_or(2); },
@@ -338,9 +345,10 @@ impl App {
         let mut view = GraphView::new(gl, gui.font()); view.label_px = true; view.label_size = 8.0; view.label_offset = [0.0, -1.0]; view.label_color = rgb(0xFFFFFF);
         let surf = Field::new(gl, SURFACE_GRID_N, SURFACE_GRID_N); surf.set_ramp(POT_RAMP); surf.set_range(-1.0, 1.0); surf.set_smooth(true);
         let mut top = Lines::new(gl); top.on_top = true;
-        let mut app = Self { world, elems, params, uff_types, charges, cam, selected: None, pinned: vec![false; natoms], pick_k: K_PICK, show_bonds: true, show_surface: show_surface_init, show_help: true, show_ports: show_ports_init, show_labels: true, show_debug_cursor: true, label_mode: LabelMode::ElementName, run_relax: flag_run, dt, flim: 1000.0, damping: damping_init, zero_v_on_opposition: true, per_frame: per_frame_init, atom_scale, view, lines: Lines::new(gl), top, pos: vec![], points: vec![], surf, surf_quad: None, mouse: [0.0; 2], mods: 0, press: [None; 2], etot: 0.0, eb: 0.0, ea: 0.0, ed: 0.0, ei: 0.0, enb: 0.0, es: 0.0, kekule_editor, builder: b, show_kekule_editor: show_kekule_editor_init, show_hex_grid: true, show_ghost_hexes: true, edit_from_builder: false, raff_state: None, raff_topo: None, raff_cfg: RaffConfig { dt: 0.02, cdamp: 0.9, rot_damp: 0.9, flim: 1000.0, xpbd_iters: flag_raff_iters, xpbd_over_relax: 1.0, orient_mode: flag_raff_orient, pd_inertia: flag_raff_pd_inertia, vel_reset: flag_raff_vel_reset, bmix_end: flag_raff_hb, box_cfg: BoxCfg { enabled: flag_box_enabled, min: Vec3d::new(flag_box_min[0], flag_box_min[1], flag_box_min[2]), max: Vec3d::new(flag_box_max[0], flag_box_max[1], flag_box_max[2]), k: flag_box_k }, ..Default::default() }, raff_nbcfg: NbConfig { enabled: false, rcut: 10.0, r_damp: 0.1, f_max: 50.0, k_coll: 100.0, excl_12: true, excl_13: true }, raff_nb_enabled: raff_nb_enabled_init, raff_solver_mode: flag_raff_solver, raff_fire: None, raff_e_port: 0.0, raff_e_nb: 0.0, plane_2d: flag_2d, broad_phase, show_aabb: flag_show_aabb, n_clusters };
+        let mut app = Self { implicit: false, fmax: 0.0, dat_dir, world, elems, params, uff_types, charges, cam, selected: None, pinned: vec![false; natoms], pick_k: K_PICK, show_bonds: true, show_surface: show_surface_init, show_help: true, show_ports: show_ports_init, show_labels: true, show_debug_cursor: true, label_mode: LabelMode::ElementName, run_relax: flag_run, dt, flim: 1000.0, damping: damping_init, zero_v_on_opposition: true, per_frame: per_frame_init, atom_scale, view, lines: Lines::new(gl), top, pos: vec![], points: vec![], surf, surf_quad: None, mouse: [0.0; 2], mods: 0, press: [None; 2], etot: 0.0, eb: 0.0, ea: 0.0, ed: 0.0, ei: 0.0, enb: 0.0, es: 0.0, kekule_editor, builder: b, show_kekule_editor: show_kekule_editor_init, show_hex_grid: true, show_ghost_hexes: true, edit_from_builder: false, raff_state: None, raff_topo: None, raff_cfg: RaffConfig { dt: 0.02, cdamp: 0.9, rot_damp: 0.9, flim: 1000.0, xpbd_iters: flag_raff_iters, xpbd_over_relax: 1.0, orient_mode: flag_raff_orient, pd_inertia: flag_raff_pd_inertia, vel_reset: flag_raff_vel_reset, bmix_end: flag_raff_hb, box_cfg: BoxCfg { enabled: flag_box_enabled, min: Vec3d::new(flag_box_min[0], flag_box_min[1], flag_box_min[2]), max: Vec3d::new(flag_box_max[0], flag_box_max[1], flag_box_max[2]), k: flag_box_k }, ..Default::default() }, raff_nbcfg: NbConfig { enabled: false, rcut: 10.0, r_damp: 0.1, f_max: 50.0, k_coll: 100.0, excl_12: true, excl_13: true }, raff_nb_enabled: raff_nb_enabled_init, raff_solver_mode: flag_raff_solver, raff_fire: None, raff_e_port: 0.0, raff_e_nb: 0.0, plane_2d: flag_2d, broad_phase, show_aabb: flag_show_aabb, n_clusters };
         // --raff: build RAFF topology immediately
         if flag_raff { app.build_raff_from_world(); }
+        if let Some(m) = flag_implicit { app.implicit = true; app.set_bonded_mode(m); }
         app.rebuild_surface_cache();
         app
     }
@@ -358,6 +366,7 @@ impl App {
 
     fn do_relax_step(&mut self) {
         if !self.run_relax { return; }
+        if self.implicit { self.do_implicit_step(); return; }
         // RAFF mode: use dedicated rigid-atom FF engine with non-bonded + collision
         if self.world.bonded_mode == BondedFFMode::Raff {
             self.do_raff_step();
@@ -710,8 +719,29 @@ impl App {
     }
 
     fn set_bonded_mode(&mut self, m: BondedFFMode) {
-        self.world.bonded_mode = m; if m == BondedFFMode::Raff { self.build_raff_from_world(); }
+        self.world.bonded_mode = m; self.world.relaxer = None; if m == BondedFFMode::Mmff { self.implicit = true; } if m == BondedFFMode::Raff { self.build_raff_from_world(); }
         println!("bonded_mode = {:?}", self.world.bonded_mode);
+    }
+
+    fn set_implicit(&mut self, on: bool) { self.implicit = on || self.world.bonded_mode == BondedFFMode::Mmff; println!("implicit = {}{}", self.implicit, if self.implicit != on { " (MMFFsp3 has no other solver)" } else { "" }); }
+
+    /// Why the implicit solver cannot run in the present state, if so.
+    fn implicit_problem(&self) -> Option<String> {
+        let (w, m) = (&self.world, self.world.bonded_mode); if m == BondedFFMode::RigidSp3 { return Some("Rigid sp3 is not supported".into()); }
+        if m == BondedFFMode::Mmff { if let Some(e) = self.elems.iter().find(|e| !matches!(e.as_str(), "H" | "C" | "N" | "O")) { return Some(format!("MMFFsp3 has no type for {e}")); } }
+        if m == BondedFFMode::Raff && (self.plane_2d || self.raff_cfg.box_cfg.enabled) { return Some("2D plane and box are not supported".into()); }
+        if w.surface.is_some() && !w.nonbonded.as_ref().map_or(false, |nb| nb.plqs.as_slice().iter().any(|p| p[0] != 0.0)) { return Some("surface needs non-bonded parameters of atoms".into()); } None
+    }
+    /// One large step per frame (surfmol::relax). The solver is built at the first step and dropped whenever forcefield, non-bonded or surface change.
+    fn do_implicit_step(&mut self) {
+        if let Some(s) = self.implicit_problem() { println!("implicit relaxation stopped: {s}"); self.run_relax = false; return; }
+        if self.world.relaxer.is_none() { let cfg = StiffCfg::default(); match self.world.bonded_mode {
+            BondedFFMode::Uff => self.world.setup_relax_uff(cfg), BondedFFMode::Mmff => self.world.setup_relax_mmff(&self.elems, &load_mmff_params(&self.dat_dir), cfg),
+            BondedFFMode::Raff => { self.build_raff_from_world(); self.world.setup_relax_ports(self.raff_topo.clone().unwrap(), self.raff_state.clone().unwrap(), cfg) } BondedFFMode::RigidSp3 => unreachable!() } }
+        self.world.relaxer.as_mut().unwrap().set_fixed(&self.pinned);
+        let (cam, mouse, k, sel) = (&self.cam, self.mouse, self.pick_k, if self.show_kekule_editor { None } else { self.selected });
+        let s = self.world.relax_step(&mut |x, f| { if let Some(i) = sel { let (ray0, hray) = cam.ray(mouse[0], mouse[1]); f[i].add(spring_ray(x[i], ray0, hray, k)); } 0.0 }); self.etot = s.e; self.fmax = s.fmax;
+        if self.world.bonded_mode == BondedFFMode::Raff { let (st, t) = (self.raff_state.as_mut().unwrap(), self.raff_topo.as_ref().unwrap()); st.pos.copy_from_slice(&self.world.dyn_atoms.apos()[..t.natoms]); molff::raff::solve_all_rotations(st, t); } // ports are drawn from here
     }
 
     /// Between the simulation and the editor: an index of an atom in one has no meaning in the other.
@@ -731,10 +761,11 @@ impl App {
             'c' => self.cam = Self::home_camera(),
             'l' => { let k = LABEL_MODES.iter().position(|&m| m == self.label_mode).unwrap(); self.label_mode = LABEL_MODES[(k + 1) % LABEL_MODES.len()]; println!("label_mode = {:?}", self.label_mode); }
             'e' => self.set_editing(!self.show_kekule_editor),
-            'f' => self.set_bonded_mode(match self.world.bonded_mode { BondedFFMode::Uff => BondedFFMode::RigidSp3, BondedFFMode::RigidSp3 => BondedFFMode::Raff, BondedFFMode::Raff => BondedFFMode::Uff }),
+            'f' => self.set_bonded_mode(match self.world.bonded_mode { BondedFFMode::Uff => BondedFFMode::RigidSp3, BondedFFMode::RigidSp3 => BondedFFMode::Raff, BondedFFMode::Raff => BondedFFMode::Mmff, BondedFFMode::Mmff => BondedFFMode::Uff }),
+            'i' => self.set_implicit(!self.implicit),
             '1'..='4' => { let m = EDIT_MODES[c as usize - '1' as usize]; self.kekule_editor.set_edit_mode(m); println!("edit_mode = {m:?}"); }
-            'n' => { if self.world.nonbonded.is_some() { self.world.nonbonded = None; println!("nonbonded = None"); } else { let mut nb = NonBondedFF::new(self.world.natoms()); nb.set_cutoff(8.0); self.world.nonbonded = Some(nb); println!("nonbonded = LJ+Coulomb"); } }
-            'm' => { if self.world.surface.is_some() { self.world.surface = None; println!("surface = None"); } else { self.world.setup_nacl_surface(LATTICE_A, SURFACE_Z0 as f64, BETA_CHARGE, BETA_MORSE_RATIO, Q_AMP, PLQ_AMP); println!("surface = NaCl"); } self.rebuild_surface_cache(); }
+            'n' => { self.world.relaxer = None; if self.world.nonbonded.is_some() { self.world.nonbonded = None; println!("nonbonded = None"); } else { let mut nb = NonBondedFF::new(self.world.natoms()); nb.set_cutoff(8.0); self.world.nonbonded = Some(nb); println!("nonbonded = LJ+Coulomb"); } }
+            'm' => { self.world.relaxer = None; if self.world.surface.is_some() { self.world.surface = None; println!("surface = None"); } else { self.world.setup_nacl_surface(LATTICE_A, SURFACE_Z0 as f64, BETA_CHARGE, BETA_MORSE_RATIO, Q_AMP, PLQ_AMP); println!("surface = NaCl"); } self.rebuild_surface_cache(); }
             '[' => { self.pick_k *= 0.8; println!("pick_k = {}", self.pick_k); }
             ']' => { self.pick_k *= 1.25; println!("pick_k = {}", self.pick_k); }
             '-' => { self.per_frame = (self.per_frame / 2).max(1); println!("per_frame = {}", self.per_frame); }
@@ -752,7 +783,7 @@ struct Ui {
     energy: [Id; 3], relax: Id,
     kekule: Id, edit_mode: Id, atom_type: Id, auto_h: Id, auto_bonds: Id, snap: Id, hex_grid: Id, ghosts: Id, builder: Id, cleanup: Id, bake: Id, export: Id, rows: Id, bottom: Id, top: Id, ribbon: Id,
     help: Id, atom: Id, info: [Id; 4],
-    per_frame: Id, dt: Id, damping: Id, zero_v: Id, atom_scale: Id, label_mode: Id, bonded: Id, nb_text: Id, surf_text: Id, aabb: Id, clusters: Id,
+    per_frame: Id, dt: Id, damping: Id, zero_v: Id, atom_scale: Id, label_mode: Id, bonded: Id, implicit: Id, nb_text: Id, surf_text: Id, aabb: Id, clusters: Id,
     raff: Id, solver: Id, orient: Id, nb: Id, plane: Id, pd: Id, iters: Id, inertia: Id, vel_reset: Id, hb: Id, hb_group: Id, hb0: Id, hb1: Id,
     rcut: Id, k_coll: Id, f_max: Id, excl12: Id, excl13: Id, box_on: Id, box_group: Id, box_k: Id, corners: [Id; 6], raff_e: [Id; 3],
 }
@@ -780,7 +811,7 @@ impl Ui {
         let (per_frame, dt, damping) = (g.int_slider(p, "iters/frame", 1, 1, 2000), g.number(p, "time step dt", 0.02, 0.0005), g.slider(p, "damping", 0.0, 0.0, 1.0)); g.edit_item(dt, |i| { i.lo = 0.0001; i.hi = 0.5; i.digits = 4; });
         let zero_v = g.check(p, "zero V when F.V < 0 (3N)", false); g.separator(p);
         let (atom_scale, label_mode) = (g.slider(p, "atom size", 0.25, 0.05, 0.5), g.choice(p, "labels", &["None", "Atom Number", "Atom Type", "Charge", "Element Name"], 0));
-        let bonded = g.choice(p, "bonded FF", &["UFF", "Rigid sp3", "RAFF"], 0); g.separator(p);
+        let bonded = g.choice(p, "bonded FF", &["UFF", "Rigid sp3", "RAFF", "MMFFsp3"], 0); let implicit = g.check(p, "large steps, implicit (I)", false); g.separator(p);
         let (nb_text, surf_text, aabb, clusters) = (g.colored(p, "", YELLOW), g.colored(p, "", YELLOW), g.check(p, "show AABB (A)", false), g.colored(p, "", GRAY));
 
         let raff = g.group(p, "RAFF"); let q = raff;
@@ -794,7 +825,7 @@ impl Ui {
         let corners = ["min", "max"].map(|s| { let r = g.row(box_group); ["x", "y", "z"].map(|x| { let i = g.number(r, &format!("{s} {x}"), 0.0, 0.1); g.edit_item(i, |i| { i.lo = -50.0; i.hi = 50.0; i.digits = 1; }); i }) });
         g.separator(q); let raff_e = [g.colored(q, "", rgb(0x64C8FF)), g.colored(q, "", rgb(0x64C8FF)), g.colored(q, "", YELLOW)];
         let [[c0, c1, c2], [c3, c4, c5]] = corners;
-        Ui { energy, relax, kekule, edit_mode, atom_type, auto_h, auto_bonds, snap, hex_grid, ghosts, builder, cleanup, bake, export, rows, bottom, top, ribbon, help, atom, info, per_frame, dt, damping, zero_v, atom_scale, label_mode, bonded, nb_text, surf_text, aabb, clusters,
+        Ui { energy, relax, kekule, edit_mode, atom_type, auto_h, auto_bonds, snap, hex_grid, ghosts, builder, cleanup, bake, export, rows, bottom, top, ribbon, help, atom, info, per_frame, dt, damping, zero_v, atom_scale, label_mode, bonded, implicit, nb_text, surf_text, aabb, clusters,
             raff, solver, orient, nb, plane, pd, iters, inertia, vel_reset, hb, hb_group, hb0, hb1, rcut, k_coll, f_max, excl12, excl13, box_on, box_group, box_k, corners: [c0, c1, c2, c3, c4, c5], raff_e }
     }
 
@@ -818,6 +849,7 @@ impl Ui {
         g.sync(self.per_frame, &mut a.per_frame); g.sync(self.dt, &mut a.dt); g.sync(self.damping, &mut a.damping); g.sync(self.zero_v, &mut a.zero_v_on_opposition);
         g.sync(self.atom_scale, &mut a.atom_scale); sync_enum(g, self.label_mode, &mut a.label_mode, &LABEL_MODES); g.sync(self.aabb, &mut a.show_aabb);
         let mut m = a.world.bonded_mode; if sync_enum(g, self.bonded, &mut m, &BONDED_MODES) && m != a.world.bonded_mode { a.set_bonded_mode(m); }
+        let mut on = a.implicit; g.sync(self.implicit, &mut on); if on != a.implicit { a.set_implicit(on); }
 
         let (c, n) = (&mut a.raff_cfg, &mut a.raff_nbcfg);
         sync_enum(g, self.solver, &mut a.raff_solver_mode, &RaffSolverMode::ALL); sync_enum(g, self.orient, &mut c.orient_mode, &ORIENT_MODES);
@@ -831,6 +863,8 @@ impl Ui {
     fn show(&self, g: &mut Gui, a: &App) {
         g.set_label(self.energy[0], &format!("Etotal = {:10.4} eV", a.etot));
         g.set_label(self.energy[1], &format!("bond={:8.3} angle={:8.3} dihed={:8.3}", a.eb, a.ea, a.ed)); g.set_label(self.energy[2], &format!("inv ={:8.3} nb   ={:8.3} surf ={:8.3}", a.ei, a.enb, a.es));
+        if let (true, Some(r)) = (a.implicit, &a.world.relaxer) { // energies of single terms are not separated there
+            g.set_label(self.energy[1], &format!("implicit: max|F| = {:.1e} eV/A, step {:.0} fs", a.fmax, r.dt())); g.set_label(self.energy[2], &format!("steps {}, contacts {}", r.count.outer, r.nb.as_ref().map_or(0, |p| p.n_active()))); }
         g.set_label(self.relax, if a.run_relax { "Relaxation: ON  (SPACE to pause)  H: help" } else { "Relaxation: OFF (SPACE to run)    H: help" });
         let c = if a.run_relax { rgb(0x00FF00) } else { GRAY }; if g.get(self.relax).color != c { g.edit_item(self.relax, |i| i.color = c); }
         g.show(self.kekule, a.show_kekule_editor); g.show(self.help, a.show_help); g.set_label(self.builder, &format!("Builder: {}", builder_summary(&a.builder)));

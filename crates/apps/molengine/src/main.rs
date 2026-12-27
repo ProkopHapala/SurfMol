@@ -333,6 +333,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("[setup_nonbonded] {} atoms, cutoff {} A", na, cutoff);
     });
 
+    // --- setup_nacl_surface(sim, a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp): substrate at z0, needs setup_nonbonded for its coefficients ---
+    engine.register_fn("setup_nacl_surface", |sim: &mut SimulationEngine, a: f64, z0: f64, beta_charge: f64, beta_morse_ratio: f64, q_amp: f64, plq_amp: f64| { sim.world.lock().unwrap().setup_nacl_surface(a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp); });
+
+    // --- setup_implicit(sim, "uff"|"mmff"|"ports", data_dir): relaxation with large time steps (surfmol::relax). Call after setup_uff_params, setup_nonbonded and setup_nacl_surface, and again after any of them ---
+    engine.register_fn("setup_implicit", |sim: &mut SimulationEngine, ff: &str, data_dir: &str| {
+        let mut world = sim.world.lock().unwrap(); let el = sim.elements.lock().unwrap().clone(); let cfg = molff::stiff_relax::StiffCfg::default();
+        match ff { "uff" => world.setup_relax_uff(cfg), "mmff" => world.setup_relax_mmff(&el, &surfmol::relax::load_mmff_params(std::path::Path::new(data_dir)), cfg), "ports" => { let (state, topo) = build_raff_from_world(&world, &el); world.setup_relax_ports(topo, state, cfg) } _ => panic!("setup_implicit: unknown forcefield {ff:?}, use uff, mmff or ports") }
+        println!("[setup_implicit] {ff}, {} atoms, non-bonded {}, surface {}", world.natoms(), world.nonbonded.is_some(), world.surface.is_some());
+    });
+    // --- relax_implicit(sim, max_steps, fconv) -> [E, fmax, steps, converged 0/1] ---
+    engine.register_fn("relax_implicit", |sim: &mut SimulationEngine, nmax: i64, fconv: f64| -> Array {
+        assert!(nmax > 0, "relax_implicit: max_steps={nmax}"); let mut world = sim.world.lock().unwrap(); let n0 = world.relaxer.as_ref().expect("relax_implicit: call setup_implicit first").count.outer; let t = std::time::Instant::now();
+        let s = world.relax(fconv, nmax as usize, &mut |_, _| 0.0); let n = world.relaxer.as_ref().unwrap().count.outer - n0; println!("[relax_implicit] E={:.6} max|F|={:.2e} steps={n} converged={} time={:.2} ms", s.e, s.fmax, s.converged, t.elapsed().as_secs_f64() * 1e3);
+        vec![s.e.into(), s.fmax.into(), (n as i64).into(), (s.converged as i64).into()]
+    });
+
     // === RAFF API ===
 
     // --- setup_raff: build RaffTopology + RaffState from the loaded UFF topology ---

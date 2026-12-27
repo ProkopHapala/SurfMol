@@ -12,6 +12,12 @@ Standalone CLI binaries for testing the RRsp3 OpenCL harness end-to-end. Each bi
 
 ## Binaries
 
+### `stiff_relax_gpu_bench.rs` — throughput of relaxation of many replicas
+
+`stiff_relax_gpu_bench systems | threads | scan | parts | param <system>`: GPU vs one CPU thread; CPU with 1-16 threads; number of lanes; parts of the kernel; inner steps and CG tolerance. Tab-separated table on stdout, each mode takes about a minute or less. Results: `debug/stiff_relax_gpu/`.
+
+---
+
 ### `raff_ocl_smoke.rs` — 2× water smoke test
 
 Port of FireCore `pyBall/RigidAtomFF/RRsp3/test_RRsp3_smoke.py`.

@@ -43,6 +43,14 @@ molengine --script <rhai_file>
 | `step_md(sim, dt, flim, damping)` | One UFF MD step (velocity Verlet with force clamping + damping) |
 | `relax(sim, niter, dt, fconv, flim, damping) → int` | UFF relaxation loop, returns number of steps performed |
 
+### Relaxation with large time steps (recommended for minima)
+
+| Function | Description |
+|----------|-------------|
+| `setup_nacl_surface(sim, a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp)` | NaCl surface, needs `setup_nonbonded` before |
+| `setup_implicit(sim, ff, data_dir)` | `ff`: `"uff"` / `"mmff"` / `"ports"`. Call after `setup_uff_params`, `setup_nonbonded`, `setup_nacl_surface`, and again after any of them |
+| `relax_implicit(sim, max_steps, fconv) → [E, fmax, steps, converged(0/1)]` | Relax; example `examples/relax_implicit.rhai` |
+
 ### RAFF setup
 
 | Function | Description |
