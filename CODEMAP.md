@@ -192,7 +192,7 @@ Ported from `blood_of_civilization/doc/AGENTS/notes/Memory_Issues/reduce_target_
 
 | File | LOC | Contents |
 |------|-----|----------|
-| `src/lib.rs` | 512 | `SurfaceFolded` — separable tensor-product basis (Fourier in x/y, exp decay in z). Complex recurrence for harmonics. `eval_atom_scratch()`, `eval_all_clamped()`. `setup_nacl_surface()`. `SurfaceScratch`. Unit tests: harmonics recurrence, constant/cos/z-decay basis, req2plq. |
+| `src/lib.rs` | 512 | `SurfaceFolded` — separable tensor-product basis (Fourier in x/y, exp decay in z). Complex recurrence for harmonics. `eval_atom_scratch()`, `eval_all_clamped()`. `setup_nacl_surface()` (model), **`SurfaceFolded::load()`** (fitted, `data/surfaces/`; used through `MolWorld::load_surface`, test `surfmol/tests/fitted_surface.rs`). `SurfaceScratch`. Unit tests: harmonics recurrence, constant/cos/z-decay basis, req2plq. |
 | `tests/test_surface.rs` | 188 | Surface eval tests + SVG plot generator (pure Rust, no deps). |
 
 ### `oclff` (`crates/libs/oclff/`, ~3600 LOC)
@@ -318,6 +318,7 @@ Ported from FireCore / SPAMMM. See `opencl/README.md` and `doc/topical_audit/gri
 | `DihedralTypes.dat` | Dihedral params: atom type quad, order, k, a0, n. |
 | `mol/` | Molecules in `.mol` / `.mol2` (benzene, cubane, adamantane, ...). |
 | `xyz/` | Molecules in `.xyz`. |
+| `surfaces/` | Folded potentials of rigid surfaces, from SPAMMM fits by `scripts/faf_npz2dat.py`; read by `SurfaceFolded::load`. DFT fits of molecules on NaCl (Fukui, Na repulsion): `scripts/fukui_nacl_fit.py`, `notes/reports/2026-12-28_fukui_nacl.md`. |
 
 ## 6. Build & test commands
 

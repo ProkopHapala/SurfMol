@@ -86,7 +86,7 @@ impl MolWorld {
 
         // Surface interaction: borrows PLQH coefficients from NonBondedFF
         if let (Some(ref surf), Some(ref nb)) = (&self.surface, &self.nonbonded) {
-            let plqs = nb.plqs.as_slice();
+            let plqs = surf_plqs(surf, nb);
             es = surf.eval_all_clamped(&apos[0..natoms], &plqs[0..natoms], &mut fapos[0..natoms], 100.0);
         }
 
@@ -114,7 +114,7 @@ impl MolWorld {
             enb = nb.eval_broad(&mut fapos[0..natoms], &apos[0..natoms], bp);
         }
         if let (Some(ref surf), Some(ref nb)) = (&self.surface, &self.nonbonded) {
-            let plqs = nb.plqs.as_slice();
+            let plqs = surf_plqs(surf, nb);
             es = surf.eval_all_clamped(&apos[0..natoms], &plqs[0..natoms], &mut fapos[0..natoms], 100.0);
         }
         (eb, ea, ed, ei, enb, es)
@@ -191,4 +191,15 @@ impl MolWorld {
     pub fn setup_nacl_surface(&mut self, a: f64, z0: f64, beta_charge: f64, beta_morse_ratio: f64, q_amp: f64, plq_amp: f64) {
         self.surface = Some(surfff::setup_nacl_surface(a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp));
     }
+    /// Rigid surface with a fitted folded potential (`data/surfaces/*.dat`), top layer of ions at `z_top`. Needs `nonbonded` with its `reqs`, and makes the coefficients of atoms anew; call again after `reqs` change. On an error the world stays without a surface.
+    pub fn load_surface(&mut self, path: &std::path::Path, z_top: f64) -> Result<(), String> {
+        self.surface = None; let s = SurfaceFolded::load(path, z_top)?; let nb = self.nonbonded.as_mut().expect("MolWorld::load_surface: a surface needs `nonbonded`, which holds parameters of atoms");
+        nb.make_plqs_morse(s.morse_alpha.expect("MolWorld::load_surface: table without morse_alpha"));
+        for (i, c) in nb.plqs.as_slice().iter().enumerate() { let (f, x) = s.weakest_push(*c); if !(f > 0.0) { return Err(format!("MolWorld::load_surface: atom {i} with R, sqrt(E), Q, H = {:?} would sink into the surface: force {f:.3} eV/Å at ({:.2}, {:.2}), {:.2} Å above the top layer. The potential is not made for such an atom", nb.reqs.as_slice()[i], x.x, x.y, s.zmin - z_top)); } }
+        self.surface = Some(s); Ok(())
+    }
+}
+/// Coefficients of atoms, only if they were made for this kind of surface.
+#[track_caller] pub(crate) fn surf_plqs<'a>(surf: &SurfaceFolded, nb: &'a NonBondedFF) -> &'a [[f64; 4]] {
+    assert!(surf.morse_alpha == nb.morse_alpha, "MolWorld: coefficients of atoms were made for another surface: Morse exponent {:?}, surface {:?}. Call load_surface after changing nonbonded, or nonbonded.make_plqs for setup_nacl_surface", nb.morse_alpha, surf.morse_alpha); nb.plqs.as_slice()
 }

@@ -1,0 +1,151 @@
+grids
+scans  (0 s)
+  rho: integral 447.9966 e, of it above the middle of the slab 224.2180
+  fm: integral 1.0000 e, of it above the middle of the slab 0.6798
+  fp: integral 1.0000 e, of it above the middle of the slab 0.7143
+channels  (0 s)
+  H2CO: 4752 configurations, atom types ['C(HHO)', 'H(C)', 'O(C)']
+  H2O: 9504 configurations, atom types ['H(O)', 'O(HH)']
+  HCONH2: 14256 configurations, atom types ['C(HNO)', 'H(C)', 'H(N)', 'N(CHH)', 'O(C)']
+  HCOOH: 14256 configurations, atom types ['C(HOO)', 'H(C)', 'H(O)', 'O(C)', 'O(CH)']
+  NH3: 9504 configurations, atom types ['H(N)', 'N(HHH)']
+
+A. original fit repeated (stored: P_H 4.8969 P_O 101.5647 H_H -34.1482 H_O -26.4247 q_H 0.28939 wRMS 0.061315)
+  with           coefficients [  4.89682 101.56642 -34.14812 -26.42532   0.28939]  wRMS on the fitted scans 0.061314 (n=177);  RMS over all water scans below 0.5 eV 0.1294 eV
+  refit without  coefficients [ -2.4406  108.95431   0.35276]  wRMS on the fitted scans 0.075169 (n=177);  RMS over all water scans below 0.5 eV 0.1934 eV
+  switched off   coefficients [  4.89682 101.56642   0.        0.        0.28939]  wRMS on the fitted scans 0.176294 (n=177);  RMS over all water scans below 0.5 eV 0.2639 eV
+
+B. every model refitted; errors on the lateral sites left out of the fit (4 folds)   (5 s)
+  H2CO   DFT minimum -0.322 eV
+    model                  par beta | wRMS fit  left out | RMS E<0.5  E<-0.02 | well depth err  height err
+    P+Q+D3                   6 1.5 |    55.8    56.5 |    90.2    42.3  |    24.7 meV 0.160 A  (n=130)
+    P+Q+D3+fukui             9 1.0 |    48.7    51.6 |    87.7    36.5  |    17.1 meV 0.195 A  (n=130)
+    P+Q+D3+Cl rep.           9 1.0 |    43.6    45.6 |    77.1    33.1  |    15.1 meV 0.199 A  (n=130)
+    P+Q+D3+fukui plus        9 0.9 |    46.7    48.2 |    78.5    37.8  |    30.0 meV 0.105 A  (n=130)
+    P+Q+D3+rho^b/2           9 0.8 |    45.7    47.3 |    78.3    36.4  |    28.7 meV 0.140 A  (n=130)
+    P+Q+D3+fukui on H        7 1.2 |    52.2    53.2 |    86.7    40.7  |    23.3 meV 0.142 A  (n=130)
+    P+Q+D3+fukui on CNO      8 1.0 |    50.1    52.9 |    88.9    37.7  |    18.2 meV 0.215 A  (n=130)
+    P+Q+D3+Cl rep. on H      7 1.2 |    52.5    53.5 |    86.8    41.0  |    23.8 meV 0.138 A  (n=130)
+    P+Q+D3+Cl rep. on CNO    8 1.0 |    43.7    45.8 |    77.1    33.3  |    15.6 meV 0.204 A  (n=130)
+    P+Q+D3+Na rep.           9 1.7 |    27.0    27.9 |    43.7    25.1  |    25.6 meV 0.124 A  (n=130)
+    P+Q+D3+Na+fukui         12 1.3 |    24.8    25.8 |    41.7    21.3  |    20.0 meV 0.098 A  (n=130)
+    P+Q+D3+Na+Cl            12 1.3 |    24.7    25.8 |    41.3    21.5  |    20.7 meV 0.107 A  (n=130)
+    Q+D3+Na+Cl (no rho)      8 0.5 |    33.0    33.9 |    57.7    31.1  |    32.2 meV 0.213 A  (n=130)
+    P+Q                      6 2.2 |    95.5    96.5 |   123.7    92.1  |    97.2 meV 2.817 A  (n=130)
+    P+Q+fukui                9 1.0 |    64.0    66.4 |   106.1    52.2  |    22.8 meV 0.312 A  (n=130)
+    P+Q+Cl rep.              9 1.0 |    57.7    59.9 |    93.6    50.8  |    27.7 meV 0.313 A  (n=130)
+    P+Q+disp                 9 0.7 |    43.2    44.6 |    72.0    36.6  |    32.4 meV 0.091 A  (n=130)
+    P+Q+disp+fukui          12 0.7 |    40.0    43.7 |    72.2    35.6  |    23.5 meV 0.148 A  (n=130)
+    P+Q+disp+Cl rep.        12 0.9 |    35.9    38.7 |    63.2    30.8  |    18.9 meV 0.095 A  (n=130)
+    P+Q+disp+fukui plus     12 0.7 |    41.1    43.2 |    70.7    34.7  |    30.5 meV 0.072 A  (n=130)
+    P+Q+disp+rho^b/2        12 1.0 |    39.8    41.9 |    68.4    35.0  |    27.1 meV 0.108 A  (n=130)
+  H2O   DFT minimum -0.339 eV
+    model                  par beta | wRMS fit  left out | RMS E<0.5  E<-0.02 | well depth err  height err
+    P+Q+D3                   4 1.5 |    64.2    65.0 |    94.0    53.3  |    42.0 meV 0.189 A  (n=208)
+    P+Q+D3+fukui             6 0.9 |    55.2    56.9 |    87.1    45.1  |    25.6 meV 0.187 A  (n=208)
+    P+Q+D3+Cl rep.           6 1.0 |    50.0    52.0 |    76.3    42.8  |    25.1 meV 0.171 A  (n=208)
+    P+Q+D3+fukui plus        6 1.2 |    60.6    61.7 |    93.0    48.2  |    34.7 meV 0.166 A  (n=208)
+    P+Q+D3+rho^b/2           6 0.9 |    57.5    58.6 |    90.1    45.7  |    32.1 meV 0.168 A  (n=208)
+    P+Q+D3+fukui on H        5 1.2 |    59.6    60.4 |    92.3    48.2  |    34.4 meV 0.215 A  (n=208)
+    P+Q+D3+fukui on CNO      5 0.9 |    55.8    57.4 |    88.1    45.1  |    24.8 meV 0.198 A  (n=208)
+    P+Q+D3+Cl rep. on H      5 1.2 |    59.7    60.6 |    91.4    48.8  |    34.6 meV 0.222 A  (n=208)
+    P+Q+D3+Cl rep. on CNO    5 1.0 |    50.1    52.1 |    76.4    42.8  |    25.2 meV 0.169 A  (n=208)
+    P+Q+D3+Na rep.           6 1.3 |    39.0    39.4 |    56.6    34.7  |    25.9 meV 0.135 A  (n=208)
+    P+Q+D3+Na+fukui          8 1.1 |    36.5    36.9 |    53.3    31.9  |    22.3 meV 0.112 A  (n=208)
+    P+Q+D3+Na+Cl             8 1.2 |    36.7    37.2 |    53.4    32.4  |    23.1 meV 0.129 A  (n=208)
+    Q+D3+Na+Cl (no rho)      5 0.5 |    41.7    41.8 |    61.2    37.3  |    30.1 meV 0.145 A  (n=208)
+    P+Q                      4 2.1 |    98.2    99.2 |   114.9    97.3  |   102.6 meV 1.986 A  (n=208)
+    P+Q+fukui                6 1.0 |    66.3    67.8 |    98.2    59.4  |    34.4 meV 0.369 A  (n=208)
+    P+Q+Cl rep.              6 1.1 |    66.1    67.6 |    93.8    61.6  |    38.0 meV 0.466 A  (n=208)
+    P+Q+disp                 6 1.0 |    62.1    63.1 |    94.6    49.7  |    33.9 meV 0.186 A  (n=208)
+    P+Q+disp+fukui           8 0.7 |    51.8    54.5 |    82.1    44.4  |    24.7 meV 0.222 A  (n=208)
+    P+Q+disp+Cl rep.         8 0.9 |    44.4    47.3 |    68.6    39.0  |    22.4 meV 0.121 A  (n=208)
+    P+Q+disp+fukui plus      8 1.0 |    61.5    62.5 |    94.6    48.8  |    32.9 meV 0.185 A  (n=208)
+    P+Q+disp+rho^b/2         8 0.8 |    56.9    57.9 |    88.8    45.3  |    30.9 meV 0.172 A  (n=208)
+  HCONH2   DFT minimum -0.518 eV
+    model                  par beta | wRMS fit  left out | RMS E<0.5  E<-0.02 | well depth err  height err
+    P+Q+D3                  10 1.6 |    47.5    47.9 |    69.5    40.7  |    28.2 meV 0.146 A  (n=427)
+    P+Q+D3+fukui            15 1.0 |    36.3    37.8 |    61.3    31.0  |    17.3 meV 0.135 A  (n=427)
+    P+Q+D3+Cl rep.          15 1.0 |    34.2    35.4 |    55.1    30.3  |    18.8 meV 0.150 A  (n=427)
+    P+Q+D3+fukui plus       15 1.2 |    35.6    36.2 |    57.3    30.0  |    19.9 meV 0.092 A  (n=427)
+    P+Q+D3+rho^b/2          15 0.9 |    34.1    34.6 |    53.8    28.6  |    17.9 meV 0.096 A  (n=427)
+    P+Q+D3+fukui on H       12 1.3 |    44.5    44.9 |    66.5    37.9  |    26.6 meV 0.106 A  (n=427)
+    P+Q+D3+fukui on CNO     13 1.0 |    37.2    37.9 |    61.7    30.9  |    17.0 meV 0.146 A  (n=427)
+    P+Q+D3+Cl rep. on H     12 1.4 |    45.3    45.7 |    67.9    38.5  |    26.7 meV 0.122 A  (n=427)
+    P+Q+D3+Cl rep. on CNO   13 1.1 |    35.7    37.1 |    59.9    31.1  |    18.0 meV 0.157 A  (n=427)
+    P+Q+D3+Na rep.          15 1.5 |    29.8    30.2 |    45.2    28.3  |    28.0 meV 0.139 A  (n=427)
+    P+Q+D3+Na+fukui         20 1.1 |    21.9    22.7 |    36.3    20.2  |    16.9 meV 0.092 A  (n=427)
+    P+Q+D3+Na+Cl            20 1.1 |    23.4    24.3 |    38.7    21.8  |    18.7 meV 0.107 A  (n=427)
+    Q+D3+Na+Cl (no rho)     14 0.5 |    39.4    40.1 |    65.5    36.9  |    89.2 meV 0.237 A  (n=427)
+    P+Q                     10 2.5 |   131.7   133.2 |   138.6   133.5  |   125.2 meV 3.178 A  (n=427)
+    P+Q+fukui               15 1.0 |    64.1    64.8 |    97.9    60.2  |    30.1 meV 0.452 A  (n=427)
+    P+Q+Cl rep.             15 1.1 |    67.4    68.3 |   100.3    64.8  |    35.3 meV 0.597 A  (n=427)
+    P+Q+disp                15 0.9 |    35.2    35.9 |    56.6    30.5  |    20.5 meV 0.083 A  (n=427)
+    P+Q+disp+fukui          20 0.8 |    30.2    31.2 |    50.0    26.4  |    18.2 meV 0.113 A  (n=427)
+    P+Q+disp+Cl rep.        20 0.9 |    25.4    27.1 |    43.0    23.2  |    13.2 meV 0.087 A  (n=427)
+    P+Q+disp+fukui plus     20 0.9 |    34.6    35.5 |    55.7    30.2  |    20.6 meV 0.082 A  (n=427)
+    P+Q+disp+rho^b/2        20 0.9 |    32.3    33.2 |    52.4    28.3  |    18.3 meV 0.094 A  (n=427)
+  HCOOH   DFT minimum -0.572 eV
+    model                  par beta | wRMS fit  left out | RMS E<0.5  E<-0.02 | well depth err  height err
+    P+Q+D3                  10 1.6 |    55.2    56.6 |    86.6    48.9  |    29.4 meV 0.153 A  (n=401)
+    P+Q+D3+fukui            15 1.0 |    43.0    44.4 |    72.1    37.3  |    17.5 meV 0.110 A  (n=401)
+    P+Q+D3+Cl rep.          15 1.0 |    40.6    42.3 |    65.0    36.7  |    19.5 meV 0.128 A  (n=401)
+    P+Q+D3+fukui plus       15 1.2 |    42.4    44.0 |    71.6    37.8  |    23.9 meV 0.084 A  (n=401)
+    P+Q+D3+rho^b/2          15 0.9 |    39.9    41.4 |    67.3    35.5  |    22.4 meV 0.078 A  (n=401)
+    P+Q+D3+fukui on H       12 1.2 |    47.7    48.6 |    75.7    42.1  |    24.8 meV 0.096 A  (n=401)
+    P+Q+D3+fukui on CNO     13 1.0 |    44.8    46.3 |    76.1    38.5  |    20.1 meV 0.139 A  (n=401)
+    P+Q+D3+Cl rep. on H     12 1.3 |    49.4    50.4 |    77.6    43.6  |    26.2 meV 0.087 A  (n=401)
+    P+Q+D3+Cl rep. on CNO   13 1.0 |    41.7    43.6 |    67.1    37.4  |    19.5 meV 0.139 A  (n=401)
+    P+Q+D3+Na rep.          15 1.4 |    31.0    31.9 |    48.6    30.1  |    26.6 meV 0.149 A  (n=401)
+    P+Q+D3+Na+fukui         20 1.1 |    26.1    27.2 |    41.7    24.3  |    18.9 meV 0.082 A  (n=401)
+    P+Q+D3+Na+Cl            20 1.2 |    26.9    28.0 |    42.8    25.3  |    20.3 meV 0.102 A  (n=401)
+    Q+D3+Na+Cl (no rho)     14 0.5 |    36.9    37.6 |    59.5    35.9  |    74.0 meV 0.242 A  (n=401)
+    P+Q                     10 2.1 |   119.5   121.0 |   147.5   121.1  |   110.4 meV 3.441 A  (n=401)
+    P+Q+fukui               15 1.0 |    69.6    70.9 |   103.5    65.6  |    35.3 meV 0.389 A  (n=401)
+    P+Q+Cl rep.             15 1.1 |    70.5    71.9 |   102.3    67.8  |    40.3 meV 0.533 A  (n=401)
+    P+Q+disp                15 1.0 |    42.1    44.0 |    71.6    38.7  |    25.3 meV 0.078 A  (n=401)
+    P+Q+disp+fukui          20 0.8 |    36.6    38.5 |    62.0    34.0  |    23.1 meV 0.092 A  (n=401)
+    P+Q+disp+Cl rep.        20 0.9 |    32.4    34.9 |    55.4    31.2  |    18.9 meV 0.077 A  (n=401)
+    P+Q+disp+fukui plus     20 0.9 |    41.1    43.1 |    70.5    37.5  |    24.6 meV 0.080 A  (n=401)
+    P+Q+disp+rho^b/2        20 0.9 |    39.1    40.9 |    67.1    35.4  |    21.7 meV 0.090 A  (n=401)
+  NH3   DFT minimum -0.438 eV
+    model                  par beta | wRMS fit  left out | RMS E<0.5  E<-0.02 | well depth err  height err
+    P+Q+D3                   4 1.3 |    67.2    68.4 |    99.8    53.2  |    32.7 meV 0.182 A  (n=248)
+    P+Q+D3+fukui             6 0.9 |    59.7    62.2 |    95.1    47.2  |    21.3 meV 0.194 A  (n=248)
+    P+Q+D3+Cl rep.           6 1.0 |    51.7    54.7 |    83.2    41.7  |    19.6 meV 0.178 A  (n=248)
+    P+Q+D3+fukui plus        6 1.0 |    60.8    62.7 |    93.6    50.0  |    34.7 meV 0.147 A  (n=248)
+    P+Q+D3+rho^b/2           6 0.8 |    61.1    62.8 |    91.0    50.4  |    32.4 meV 0.140 A  (n=248)
+    P+Q+D3+fukui on H        5 1.3 |    67.0    68.2 |    99.3    53.0  |    32.6 meV 0.184 A  (n=248)
+    P+Q+D3+fukui on CNO      5 0.9 |    59.8    62.2 |    94.5    47.4  |    20.8 meV 0.192 A  (n=248)
+    P+Q+D3+Cl rep. on H      5 1.0 |    66.3    67.6 |    96.4    53.4  |    37.6 meV 0.200 A  (n=248)
+    P+Q+D3+Cl rep. on CNO    5 1.0 |    52.2    55.2 |    83.8    42.2  |    19.9 meV 0.175 A  (n=248)
+    P+Q+D3+Na rep.           6 1.0 |    30.6    30.8 |    50.9    27.3  |    24.0 meV 0.135 A  (n=248)
+    P+Q+D3+Na+fukui          8 1.1 |    26.9    27.4 |    46.0    24.0  |    17.7 meV 0.104 A  (n=248)
+    P+Q+D3+Na+Cl             8 1.3 |    27.4    27.9 |    46.4    24.3  |    19.0 meV 0.110 A  (n=248)
+    Q+D3+Na+Cl (no rho)      5 0.5 |    30.8    31.2 |    51.3    28.8  |    25.3 meV 0.138 A  (n=248)
+    P+Q                      4 2.1 |   101.0   102.0 |   121.2    98.4  |    98.7 meV 2.469 A  (n=248)
+    P+Q+fukui                6 1.0 |    72.1    74.1 |   111.2    61.9  |    30.6 meV 0.469 A  (n=248)
+    P+Q+Cl rep.              6 1.1 |    69.3    71.6 |   106.3    62.3  |    33.9 meV 0.741 A  (n=248)
+    P+Q+disp                 6 0.9 |    63.5    65.0 |    96.3    51.1  |    28.2 meV 0.179 A  (n=248)
+    P+Q+disp+fukui           8 0.7 |    51.4    55.2 |    81.5    46.0  |    25.5 meV 0.306 A  (n=248)
+    P+Q+disp+Cl rep.         8 0.9 |    42.6    47.2 |    69.6    36.9  |    16.6 meV 0.117 A  (n=248)
+    P+Q+disp+fukui plus      8 0.9 |    61.5    63.2 |    94.1    51.0  |    35.5 meV 0.167 A  (n=248)
+    P+Q+disp+rho^b/2         8 0.8 |    60.3    62.2 |    91.1    49.5  |    30.6 meV 0.144 A  (n=248)
+
+C. do the coefficients carry over between molecules?  (P [eV A^(3 beta)], q [e], fukui [eV A^3], Cl rep. [eV])
+  P+Q+D3+fukui    H2CO    beta 1.0 C(HHO) P 352.0 q +0.44 4th +321.9  H(C) P 639.5 q -0.10 4th -2152  O(C) P 354.4 q -0.25 4th -860.1
+  P+Q+D3+fukui    H2O     beta 0.9 H(O) P 8.0 q +0.30 4th -81.57  O(HH) P 420.2 q -0.59 4th -2225
+  P+Q+D3+fukui    HCONH2  beta 1.0 C(HNO) P 1282.2 q +0.13 4th -3496  H(C) P 12.5 q +0.16 4th +143.6  H(N) P 20.1 q +0.36 4th -163.1  N(CHH) P 640.9 q -0.73 4th -576.2  O(C) P 464.9 q -0.29 4th -1119
+  P+Q+D3+fukui    HCOOH   beta 1.0 C(HOO) P 736.4 q +0.20 4th -1801  H(C) P 36.0 q +0.09 4th -47.77  H(O) P 14.6 q +0.41 4th -137  O(C) P 438.2 q -0.27 4th -1005  O(CH) P 459.3 q -0.44 4th -788
+  P+Q+D3+fukui    NH3     beta 0.9 H(N) P 2.6 q +0.28 4th +53.68  N(HHH) P 701.0 q -0.85 4th -3962
+  P+Q+D3+Cl rep.  H2CO    beta 1.0 C(HHO) P 1918.5 q -0.07 4th -32.25  H(C) P 550.4 q +0.20 4th -9.511  O(C) P 891.6 q -0.32 4th -15.54
+  P+Q+D3+Cl rep.  H2O     beta 1.0 H(O) P 11.7 q +0.37 4th -0.207  O(HH) P 1260.4 q -0.74 4th -22.09
+  P+Q+D3+Cl rep.  HCONH2  beta 1.0 C(HNO) P 546.2 q +0.55 4th -6.76  H(C) P 33.8 q +0.14 4th -0.1125  H(N) P 61.8 q +0.37 4th -1.561  N(CHH) P 1188.5 q -0.90 4th -16.09  O(C) P 1193.5 q -0.53 4th -21.91
+  P+Q+D3+Cl rep.  HCOOH   beta 1.0 C(HOO) P 811.6 q +0.50 4th -11.51  H(C) P 12.9 q +0.14 4th +0.3685  H(O) P 31.8 q +0.46 4th -0.8243  O(C) P 1137.4 q -0.48 4th -20.44  O(CH) P 940.8 q -0.61 4th -15.04
+  P+Q+D3+Cl rep.  NH3     beta 1.0 H(N) P 0.0 q +0.36 4th +0.3891  N(HHH) P 2029.4 q -1.08 4th -36.36
+
+D. the two contacts of water, minimum of the scan (predicted with the site left out of the fit)
+  H down on Cl: DFT -0.229 eV at 2.25 A | P+Q -0.105 eV at 2.05 A | P+Q+D3 -0.149 eV at 2.15 A | P+Q+D3+fukui -0.232 eV at 2.10 A | P+Q+D3+Cl rep. -0.244 eV at 2.05 A | P+Q+D3+Na+fukui -0.201 eV at 2.25 A
+  O down on Na: DFT -0.315 eV at 2.35 A | P+Q -0.719 eV at 1.70 A | P+Q+D3 -0.533 eV at 1.80 A | P+Q+D3+fukui -0.401 eV at 2.00 A | P+Q+D3+Cl rep. -0.390 eV at 2.15 A | P+Q+D3+Na+fukui -0.330 eV at 2.35 A
+done 19 s
+19.36s 314228kB

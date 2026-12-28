@@ -48,6 +48,7 @@ molengine --script <rhai_file>
 | Function | Description |
 |----------|-------------|
 | `setup_nacl_surface(sim, a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp)` | NaCl surface, needs `setup_nonbonded` before |
+| `load_surface(sim, path, z_top)` | Fitted rigid surface, e.g. `data/surfaces/NaCl100.dat`, top ions at `z_top`; needs `setup_nonbonded` before, call again after it |
 | `setup_implicit(sim, ff, data_dir)` | `ff`: `"uff"` / `"mmff"` / `"ports"`. Call after `setup_uff_params`, `setup_nonbonded`, `setup_nacl_surface`, and again after any of them |
 | `relax_implicit(sim, max_steps, fconv) → [E, fmax, steps, converged(0/1)]` | Relax; example `examples/relax_implicit.rhai` |
 

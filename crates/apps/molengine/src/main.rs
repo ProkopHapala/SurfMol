@@ -336,6 +336,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // --- setup_nacl_surface(sim, a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp): substrate at z0, needs setup_nonbonded for its coefficients ---
     engine.register_fn("setup_nacl_surface", |sim: &mut SimulationEngine, a: f64, z0: f64, beta_charge: f64, beta_morse_ratio: f64, q_amp: f64, plq_amp: f64| { sim.world.lock().unwrap().setup_nacl_surface(a, z0, beta_charge, beta_morse_ratio, q_amp, plq_amp); });
 
+    // --- load_surface(sim, path, z_top): rigid surface with a fitted folded potential, e.g. data/surfaces/NaCl100.dat, top ions at z_top; needs setup_nonbonded, call again after it ---
+    engine.register_fn("load_surface", |sim: &mut SimulationEngine, path: &str, z_top: f64| { sim.world.lock().unwrap().load_surface(std::path::Path::new(path), z_top).unwrap_or_else(|e| panic!("{e}")); });
+
     // --- setup_implicit(sim, "uff"|"mmff"|"ports", data_dir): relaxation with large time steps (surfmol::relax). Call after setup_uff_params, setup_nonbonded and setup_nacl_surface, and again after any of them ---
     engine.register_fn("setup_implicit", |sim: &mut SimulationEngine, ff: &str, data_dir: &str| {
         let mut world = sim.world.lock().unwrap(); let el = sim.elements.lock().unwrap().clone(); let cfg = molff::stiff_relax::StiffCfg::default();
