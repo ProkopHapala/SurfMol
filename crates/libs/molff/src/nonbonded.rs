@@ -60,6 +60,8 @@ pub struct NonBondedFF {
     pub b_clamp_nonbonded: bool,
 
     pub rcut2: f64,
+    /// Which surface `plqs` are made for: exponent of its Morse terms (`make_plqs_morse`), or None (`make_plqs`).
+    pub morse_alpha: Option<f64>,
 }
 
 impl NonBondedFF {
@@ -87,6 +89,7 @@ impl NonBondedFF {
             b_clamp_nonbonded: true,
 
             rcut2: 1e300,
+            morse_alpha: None,
         }
     }
 
@@ -106,7 +109,10 @@ impl NonBondedFF {
             let c_p = e * c_l;
             plqs[i] = [c_p, c_l, req[2], req[3]];
         }
+        self.morse_alpha = None;
     }
+    /// The same for a surface whose channels are Morse terms (`SurfaceFolded::morse_alpha`): exp(+alpha R), sqrt(E) taken once. FireCore cpp/common/math/Forces.h:REQ2PLQ, also in surfff `req2plq_morse`.
+    pub fn make_plqs_morse(&mut self, alpha: f64) { for (p, r) in self.plqs.as_mut_slice()[..self.natoms].iter_mut().zip(self.reqs.as_slice()) { let e = (alpha * r[0]).exp(); let c_l = e * r[1]; *p = [e * c_l, c_l, r[2], e * e * r[3]]; } self.morse_alpha = Some(alpha); }
 
     /// Build sorted exclusion list of 1-2 and 1-3 neighbors for each atom.
     pub fn make_second_neighs(&mut self, neighs: &[Quat4i], natoms: usize) {

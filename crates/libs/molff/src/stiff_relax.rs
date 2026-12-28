@@ -275,7 +275,8 @@ impl<B: StiffFF> StiffRelax<B> {
         for i in 0..m { self.v[i] = (self.x[i] - self.x0[i] + tr) * (1.0 / h); }
         self.eval_soft(ext); self.count.outer += 1;
         let (mut pw, mut f2) = (0.0, 0.0f64); for i in 0..n { if i < m && self.fixed[i] { continue; } let f = self.fs[i] + self.fh[i]; f2 = f2.max(f.norm2()); if i < m { pw += f.dot(self.v[i]); } }
-        if pw < 0.0 { self.v.fill(VEC3D_ZERO); self.h = (h * self.cfg.h_dec).max(self.cfg.h_min); self.count.resets += 1; } else { let d = self.cfg.damp; for v in self.v.iter_mut() { v.mul(d); } self.h = (h * self.cfg.h_inc).min(self.cfg.h_max); }
+        // power is exactly zero if the step was refused and nothing moved: with the same or larger h it would be refused forever
+        if pw <= 0.0 { self.v.fill(VEC3D_ZERO); self.h = (h * self.cfg.h_dec).max(self.cfg.h_min); self.count.resets += 1; } else { let d = self.cfg.damp; for v in self.v.iter_mut() { v.mul(d); } self.h = (h * self.cfg.h_inc).min(self.cfg.h_max); }
         if self.cfg.verbose { eprintln!("stiff_relax {:4}: E {:.6} fmax {:.2e} h {h:.1} power {pw:.1e} contacts {} {:?}", self.count.outer, self.energy(), f2.sqrt(), self.nb.as_ref().map_or(0, |p| p.n_active()), self.count); }
         Status { e: self.energy(), fmax: f2.sqrt(), converged: false }
     }

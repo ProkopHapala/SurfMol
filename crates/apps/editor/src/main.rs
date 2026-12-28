@@ -14,10 +14,13 @@ use moltopo::builder;
 use moltopo::params::{Params, get_reqh};
 use molgui::gui::kekule_editor::{KekuleEditor, EditMode, AtomType, collect_hex_grid_points, collect_builder_bonds, collect_builder_atoms, export_xyz, builder_summary, element_color, parse_passivation_string, build_zigzag_ribbon};
 use molgui::gui::view::{app_args, cam_mouse, mouse_at_depth, mouse_z0, rgba, spring_ray, v3, LW};
-use slimgl::{gui::Side, math::V3, rgb, rgbf, sys, sys::key, view3d::ray_sphere, Camera, Event, Field, GraphView, Gui, Id, Lines, Window};
+use slimgl::{gui::Side, math::{unit, V3}, rgb, rgbf, sys, sys::key, view3d::ray_sphere, Camera, Cells, Event, Field, Gl, GraphView, Gui, Id, Lines, Occlusion, Window};
 
 const ATOM_SCALE: f32 = 0.25;
-const K_PICK: f64 = 30.0;
+const K_PICK: f64 = 1.0;   // [eV/Å²] pull of the mouse. It must stay far below bonds (~30): it is a slow force for the implicit solver, a stiff one makes it kill velocities and shorten steps from 200 to 10 fs
+const F_PICK: f64 = 2.0;   // [eV/Å] the pull never exceeds this, however far the mouse jumps
+/// Pull of a picked atom to the mouse ray: a spring close to the ray, a constant force far from it, smooth in between.
+fn pull(p: Vec3d, ro: V3, rd: V3, k: f64) -> Vec3d { let f = spring_ray(p, ro, rd, k); f * (1.0 / (1.0 + f.norm2() / (F_PICK * F_PICK)).sqrt()) }
 
 /// RAFF solver mode selector — chooses which integration strategy to use.
 /// ForceMD = damped symplectic Euler (force-based)
@@ -44,6 +47,12 @@ const LATTICE_A: f64 = 5.66;  // NaCl conventional cell, Na-Cl = a/2 = 2.83 Å
 const SURFACE_Z0: f32 = 0.0;
 const BETA_CHARGE: f64 = 0.3;      // electrostatics z-decay (slower)
 const BETA_MORSE_RATIO: f64 = 2.0; // Morse decay = ratio * charge decay (steeper vdW)
+/// Rigid NaCl(100) with the folded potential fitted in SPAMMM. Its top ions lie below the plane z=0 of the editor, which is then a usual height of a flat molecule.
+const FITTED_NACL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/surfaces/NaCl100.dat");
+const FITTED_TOP: f64 = -3.2;
+const ION_CELLS: i32 = 16;         // drawn cells to each side; the cost of a picture does not grow with them
+const AO_RADIUS: f32 = 5.0;        // how far atoms darken each other [Å]
+const SUN: V3 = [-0.55, -0.35, 0.75]; // light over the ions, for the shadow of the molecule
 const Q_AMP: f64 = 1.0;
 const PLQ_AMP: f64 = 1.0;
 const SURFACE_GRID_N: usize = 256;
@@ -55,13 +64,31 @@ const POT_RAMP: slimgl::field::Ramp = &[0xFF0000FF, 0xFFFFFFFF, 0xFFFF0000];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LabelMode { None, AtomNumber, AtomType, Charge, ElementName }
 
+/// Ions of a surface as balls on one lattice of sites, spanned by the two ions of its top layer and the distance of the layers. Panics if an ion does not fit.
+fn ion_cells(gl: &std::rc::Rc<Gl>, surf: &surfff::SurfaceFolded, params: &Params) -> Cells {
+    let top = surf.ions.iter().map(|i| i.pos.z).fold(f64::MIN, f64::max); let t: Vec<_> = surf.ions.iter().filter(|i| i.pos.z > top - 0.1).collect(); assert_eq!(t.len(), 2, "ion_cells: ions in the top layer of a cell");
+    let next = surf.ions.iter().map(|i| i.pos.z).filter(|&z| z < top - 0.1).fold(f64::MIN, f64::max); assert!(next > f64::MIN, "ion_cells: only one layer"); let h = top - next;
+    let d = [t[1].pos.x - t[0].pos.x, t[1].pos.y - t[0].pos.y]; let e = [surf.bx - d[0], surf.by - d[1]]; let det = d[0] * e[1] - d[1] * e[0]; let (o, low) = (t[0].pos, surf.ions.iter().map(|i| i.pos.z).fold(f64::MAX, f64::min));
+    let mut site = Vec::new(); let mut names: Vec<&str> = Vec::new();
+    for iy in -ION_CELLS..ION_CELLS { for ix in -ION_CELLS..ION_CELLS { for i in &surf.ions { let (x, y) = (i.pos.x - o.x + surf.ax * ix as f64 + surf.bx * iy as f64, i.pos.y - o.y + surf.ay * ix as f64 + surf.by * iy as f64); let c = [(x * e[1] - y * e[0]) / det, (d[0] * y - d[1] * x) / det, (i.pos.z - low) / h];
+        assert!(c.iter().all(|c| (c - c.round()).abs() < 0.01), "ion_cells: {} at {:?} is not on the lattice, site {c:?}", i.elem, i.pos); let k = names.iter().position(|n| *n == i.elem).unwrap_or_else(|| { names.push(&i.elem); names.len() - 1 }); site.push((c.map(|c| c.round() as i32), k as u8 + 1)); } } }
+    let lo: [i32; 3] = std::array::from_fn(|k| site.iter().map(|s| s.0[k]).min().unwrap()); let dim: [i32; 3] = std::array::from_fn(|k| site.iter().map(|s| s.0[k]).max().unwrap() - lo[k] + 1);
+    let mut kinds = vec![0u8; dim.iter().product::<i32>() as usize]; for (c, k) in &site { let q = &mut kinds[(c[0] - lo[0] + dim[0] * (c[1] - lo[1] + dim[1] * (c[2] - lo[2]))) as usize]; assert_eq!(*q, 0, "ion_cells: two ions at site {c:?}"); *q = *k; }
+    let org = [o.x + d[0] * lo[0] as f64 + e[0] * lo[1] as f64, o.y + d[1] * lo[0] as f64 + e[1] * lo[1] as f64, low].map(|x| x as f32); let mut c = Cells::new(gl, [[d[0] as f32, d[1] as f32, 0.], [e[0] as f32, e[1] as f32, 0.], [0., 0., h as f32]], org, dim, &kinds); c.shadow = 0.5;
+    for i in &surf.ions { let k = names.iter().position(|n| *n == i.elem).unwrap(); let q = params.element_color_f32(&i.elem); c.kind[k + 1] = [q[0], q[1], q[2], i.radius as f32]; } c
+}
+
+/// `Model`: potential of `setup_nacl_surface`, shown as colours; `Fitted`: `FITTED_NACL`, shown as ions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SurfKind { None, Model, Fitted }
+
 const LABEL_MODES: [LabelMode; 5] = [LabelMode::None, LabelMode::AtomNumber, LabelMode::AtomType, LabelMode::Charge, LabelMode::ElementName];
 const BONDED_MODES: [BondedFFMode; 4] = [BondedFFMode::Uff, BondedFFMode::RigidSp3, BondedFFMode::Raff, BondedFFMode::Mmff];
 const ORIENT_MODES: [OrientMode; 2] = [OrientMode::Adiabatic, OrientMode::Dynamic];
 const EDIT_MODES: [EditMode; 4] = [EditMode::Select, EditMode::HexPaint, EditMode::HexToggle, EditMode::AtomDraw];
 const ATOM_TYPES: [AtomType; 4] = [AtomType::C, AtomType::N, AtomType::O, AtomType::H];
 
-const HELP: [&str; 34] = [
+const HELP: [&str; 35] = [
     "LMB click   pick/unpick atom (Select)",
     "            hex paint/toggle/atom (Edit)",
     "picked atom is pulled to the mouse (sim)",
@@ -86,11 +113,12 @@ const HELP: [&str; 34] = [
     "D           toggle debug cursor",
     "A           toggle AABB bounding boxes",
     "N           toggle non-bonded",
-    "M           toggle surface FF",
+    "M           surface: none, model, NaCl(100)",
     "[ ]         weaker/stronger pull",
     "- +         fewer/more iters per frame",
     "CLI: --raff --2d  RAFF mode, 2D plane",
     "     --run        start relaxing",
+    "     --nacl       fitted NaCl(100)",
     "     --implicit uff|mmff|raff",
     "     --nmols N  --layout lattice|random",
     "     --show-aabb  --atom-scale S",
@@ -105,6 +133,7 @@ struct App {
     run_relax: bool, dt: f64, flim: f64, damping: f64, zero_v_on_opposition: bool, per_frame: i32, atom_scale: f32,
     view: GraphView, lines: Lines, top: Lines, pos: Vec<[f32; 4]>, points: Vec<[u32; 2]>,
     surf: Field, surf_quad: Option<[V3; 3]>,   // origin, edges u, v; None without a surface
+    surf_kind: SurfKind, ions: Option<Cells>, hide: Occlusion, gl: std::rc::Rc<Gl>, // ions of a fitted surface, made when it changes; dark cavities between atoms
     mouse: [f32; 2], mods: u16, press: [Option<[f32; 2]>; 2],   // where the left and right button went down outside of the GUI
     etot: f64, eb: f64, ea: f64, ed: f64, ei: f64, enb: f64, es: f64,
     // --- Kekule editor state ---
@@ -147,7 +176,7 @@ impl App {
         let mut nmols: usize = 2; let mut layout = "lattice".to_string(); let mut spacing: f64 = 12.0;
         let mut group_size: usize = GROUP_SIZE_DEFAULT; let mut per_frame: i32 = PER_FRAME; let mut dt: f64 = 0.02;
         let mut flag_raff = false; let mut flag_2d = false; let mut flag_run = false; let mut flag_show_aabb = false; let mut atom_scale: f32 = ATOM_SCALE;
-        let mut flag_implicit: Option<BondedFFMode> = None;
+        let mut flag_implicit: Option<BondedFFMode> = None; let mut flag_nacl = false;
         let mut flag_raff_solver = RaffSolverMode::ForceMD;
         let mut flag_raff_orient = OrientMode::Adiabatic;
         let mut flag_raff_iters: usize = 4;
@@ -163,6 +192,7 @@ impl App {
             "--raff" => { flag_raff = true; },
             "--2d" => { flag_2d = true; },
             "--run" => { flag_run = true; },
+            "--nacl" => { flag_nacl = true; },
             "--implicit" => { flag_implicit = Some(match it.next().map(|s| s.as_str()) { Some("uff") => BondedFFMode::Uff, Some("mmff") => BondedFFMode::Mmff, Some("raff") => BondedFFMode::Raff, o => panic!("--implicit needs uff, mmff or raff, got {o:?}") }); },
             "--show-aabb" => { flag_show_aabb = true; },
             "--atom-scale" => { atom_scale = it.next().unwrap_or(&"0.25".to_string()).parse().unwrap_or(ATOM_SCALE); },
@@ -345,11 +375,11 @@ impl App {
         let mut view = GraphView::new(gl, gui.font()); view.label_px = true; view.label_size = 8.0; view.label_offset = [0.0, -1.0]; view.label_color = rgb(0xFFFFFF);
         let surf = Field::new(gl, SURFACE_GRID_N, SURFACE_GRID_N); surf.set_ramp(POT_RAMP); surf.set_range(-1.0, 1.0); surf.set_smooth(true);
         let mut top = Lines::new(gl); top.on_top = true;
-        let mut app = Self { implicit: false, fmax: 0.0, dat_dir, world, elems, params, uff_types, charges, cam, selected: None, pinned: vec![false; natoms], pick_k: K_PICK, show_bonds: true, show_surface: show_surface_init, show_help: true, show_ports: show_ports_init, show_labels: true, show_debug_cursor: true, label_mode: LabelMode::ElementName, run_relax: flag_run, dt, flim: 1000.0, damping: damping_init, zero_v_on_opposition: true, per_frame: per_frame_init, atom_scale, view, lines: Lines::new(gl), top, pos: vec![], points: vec![], surf, surf_quad: None, mouse: [0.0; 2], mods: 0, press: [None; 2], etot: 0.0, eb: 0.0, ea: 0.0, ed: 0.0, ei: 0.0, enb: 0.0, es: 0.0, kekule_editor, builder: b, show_kekule_editor: show_kekule_editor_init, show_hex_grid: true, show_ghost_hexes: true, edit_from_builder: false, raff_state: None, raff_topo: None, raff_cfg: RaffConfig { dt: 0.02, cdamp: 0.9, rot_damp: 0.9, flim: 1000.0, xpbd_iters: flag_raff_iters, xpbd_over_relax: 1.0, orient_mode: flag_raff_orient, pd_inertia: flag_raff_pd_inertia, vel_reset: flag_raff_vel_reset, bmix_end: flag_raff_hb, box_cfg: BoxCfg { enabled: flag_box_enabled, min: Vec3d::new(flag_box_min[0], flag_box_min[1], flag_box_min[2]), max: Vec3d::new(flag_box_max[0], flag_box_max[1], flag_box_max[2]), k: flag_box_k }, ..Default::default() }, raff_nbcfg: NbConfig { enabled: false, rcut: 10.0, r_damp: 0.1, f_max: 50.0, k_coll: 100.0, excl_12: true, excl_13: true }, raff_nb_enabled: raff_nb_enabled_init, raff_solver_mode: flag_raff_solver, raff_fire: None, raff_e_port: 0.0, raff_e_nb: 0.0, plane_2d: flag_2d, broad_phase, show_aabb: flag_show_aabb, n_clusters };
+        let mut app = Self { implicit: false, fmax: 0.0, dat_dir, world, elems, params, uff_types, charges, cam, selected: None, pinned: vec![false; natoms], pick_k: K_PICK, show_bonds: true, show_surface: show_surface_init, show_help: true, show_ports: show_ports_init, show_labels: true, show_debug_cursor: true, label_mode: LabelMode::ElementName, run_relax: flag_run, dt, flim: 1000.0, damping: damping_init, zero_v_on_opposition: true, per_frame: per_frame_init, atom_scale, view, lines: Lines::new(gl), top, pos: vec![], points: vec![], surf, surf_quad: None, surf_kind: if flag_raff { SurfKind::None } else { SurfKind::Model }, ions: None, hide: Occlusion::new(gl, AO_RADIUS), gl: gl.clone(), mouse: [0.0; 2], mods: 0, press: [None; 2], etot: 0.0, eb: 0.0, ea: 0.0, ed: 0.0, ei: 0.0, enb: 0.0, es: 0.0, kekule_editor, builder: b, show_kekule_editor: show_kekule_editor_init, show_hex_grid: true, show_ghost_hexes: true, edit_from_builder: false, raff_state: None, raff_topo: None, raff_cfg: RaffConfig { dt: 0.02, cdamp: 0.9, rot_damp: 0.9, flim: 1000.0, xpbd_iters: flag_raff_iters, xpbd_over_relax: 1.0, orient_mode: flag_raff_orient, pd_inertia: flag_raff_pd_inertia, vel_reset: flag_raff_vel_reset, bmix_end: flag_raff_hb, box_cfg: BoxCfg { enabled: flag_box_enabled, min: Vec3d::new(flag_box_min[0], flag_box_min[1], flag_box_min[2]), max: Vec3d::new(flag_box_max[0], flag_box_max[1], flag_box_max[2]), k: flag_box_k }, ..Default::default() }, raff_nbcfg: NbConfig { enabled: false, rcut: 10.0, r_damp: 0.1, f_max: 50.0, k_coll: 100.0, excl_12: true, excl_13: true }, raff_nb_enabled: raff_nb_enabled_init, raff_solver_mode: flag_raff_solver, raff_fire: None, raff_e_port: 0.0, raff_e_nb: 0.0, plane_2d: flag_2d, broad_phase, show_aabb: flag_show_aabb, n_clusters };
         // --raff: build RAFF topology immediately
         if flag_raff { app.build_raff_from_world(); }
         if let Some(m) = flag_implicit { app.implicit = true; app.set_bonded_mode(m); }
-        app.rebuild_surface_cache();
+        if flag_nacl { app.set_surface(SurfKind::Fitted); } else { app.rebuild_surface_cache(); }
         app
     }
 
@@ -389,7 +419,7 @@ impl App {
             if !self.show_kekule_editor {
                 if let Some(idx) = self.selected {
                     let (ray0, hray) = self.cam.ray(self.mouse[0], self.mouse[1]);
-                    let f_spring = spring_ray(self.world.dyn_atoms.atoms.apos.as_slice()[idx], ray0, hray, self.pick_k);
+                    let f_spring = pull(self.world.dyn_atoms.atoms.apos.as_slice()[idx], ray0, hray, self.pick_k);
                     self.world.dyn_atoms.fapos.as_mut_slice()[idx].add(f_spring);
                 }
             }
@@ -499,7 +529,7 @@ impl App {
             if !self.show_kekule_editor {
                 if let Some(idx) = self.selected {
                     let (ray0, hray) = self.cam.ray(self.mouse[0], self.mouse[1]);
-                    let f_spring = spring_ray(state.pos[idx], ray0, hray, self.pick_k);
+                    let f_spring = spring_ray(state.pos[idx], ray0, hray, 30.0 * self.pick_k); // stiff, as the nudge is only dt²/m of it
                     let nudge = cfg.dt * cfg.dt / topo.mass[idx];
                     state.pos[idx].add(f_spring * nudge);
                 }
@@ -581,18 +611,26 @@ impl App {
             }
             set_uff_params(&mut self.world, &self.params, &self.uff_types);
         }
-        if had_surface {
-            self.world.setup_nacl_surface(LATTICE_A, SURFACE_Z0 as f64, BETA_CHARGE, BETA_MORSE_RATIO, Q_AMP, PLQ_AMP);
-        }
+        if had_surface { self.set_surface(self.surf_kind); }
         self.world.update_hneigh();
         println!("Baked to sim: {} atoms, {} bonds", self.world.natoms(), top.bonds.len());
         self.show_kekule_editor = false; // switch to sim mode after bake
+    }
+
+    /// Attach a surface and make the coefficients of atoms that belong to it. If the fitted one cannot take this molecule, there is none, and the reason is printed.
+    fn set_surface(&mut self, k: SurfKind) {
+        self.world.relaxer = None; self.world.surface = None; self.surf_kind = k;
+        match k { SurfKind::None => {}
+            SurfKind::Model => { if let Some(nb) = &mut self.world.nonbonded { if nb.morse_alpha.is_some() { nb.make_plqs(2.0); } } self.world.setup_nacl_surface(LATTICE_A, SURFACE_Z0 as f64, BETA_CHARGE, BETA_MORSE_RATIO, Q_AMP, PLQ_AMP); }
+            SurfKind::Fitted => { let r = if self.world.nonbonded.is_some() { self.world.load_surface(std::path::Path::new(FITTED_NACL), FITTED_TOP) } else { Err("fitted surface needs non-bonded parameters of atoms (N)".into()) }; if let Err(e) = r { eprintln!("ERROR: no surface: {e}"); self.surf_kind = SurfKind::None; } } }
+        println!("surface = {:?}", self.surf_kind); self.rebuild_surface_cache();
     }
 
     /// Sample the surface potential at the texel centres of a grid aligned with the lattice vectors.
     fn rebuild_surface_cache(&mut self) {
         self.surf_quad = None;
         let Some(ref surf) = self.world.surface else { return };
+        if self.surf_kind == SurfKind::Fitted { self.ions = Some(ion_cells(&self.gl, surf, &self.params)); return; }
         let dummy_req = [0.0, 0.0, 1.0, 0.0]; // unit charge, no Pauli/London
         let dummy_plq = surfff::SurfaceFolded::req2plq(dummy_req, 2.0);
         // Build parallelogram from lattice vectors × replicas
@@ -675,10 +713,13 @@ impl App {
         self.collect_lines();
     }
 
-    fn draw(&self) {
+    fn draw(&mut self) {
+        let ions = self.ions.as_ref().filter(|_| self.show_surface && self.surf_kind == SurfKind::Fitted); self.cam.sun = ions.map(|_| unit(SUN));
         if let (true, Some([o, u, v])) = (self.show_surface, self.surf_quad) { self.surf.draw3(&self.cam, o, u, v, 0.0, if self.show_kekule_editor { 0.999 } else { 1.0 }); }   // alpha < 1 leaves depth alone: labels of edited atoms at or below the surface stay readable
+        if let Some(c) = ions { c.draw(&self.cam, (!self.pos.is_empty()).then_some(&self.view.pos)); }
         self.lines.draw(&self.cam); self.top.draw(&self.cam);
         if !self.pos.is_empty() { self.view.draw(&self.cam); }
+        if self.show_surface && self.surf_kind == SurfKind::Fitted { self.hide.draw(&self.cam); }
     }
 
     /// Mouse and keys that the GUI did not use.
@@ -740,7 +781,7 @@ impl App {
             BondedFFMode::Raff => { self.build_raff_from_world(); self.world.setup_relax_ports(self.raff_topo.clone().unwrap(), self.raff_state.clone().unwrap(), cfg) } BondedFFMode::RigidSp3 => unreachable!() } }
         self.world.relaxer.as_mut().unwrap().set_fixed(&self.pinned);
         let (cam, mouse, k, sel) = (&self.cam, self.mouse, self.pick_k, if self.show_kekule_editor { None } else { self.selected });
-        let s = self.world.relax_step(&mut |x, f| { if let Some(i) = sel { let (ray0, hray) = cam.ray(mouse[0], mouse[1]); f[i].add(spring_ray(x[i], ray0, hray, k)); } 0.0 }); self.etot = s.e; self.fmax = s.fmax;
+        let s = self.world.relax_step(&mut |x, f| { if let Some(i) = sel { let (ray0, hray) = cam.ray(mouse[0], mouse[1]); f[i].add(pull(x[i], ray0, hray, k)); } 0.0 }); self.etot = s.e; self.fmax = s.fmax;
         if self.world.bonded_mode == BondedFFMode::Raff { let (st, t) = (self.raff_state.as_mut().unwrap(), self.raff_topo.as_ref().unwrap()); st.pos.copy_from_slice(&self.world.dyn_atoms.apos()[..t.natoms]); molff::raff::solve_all_rotations(st, t); } // ports are drawn from here
     }
 
@@ -764,8 +805,8 @@ impl App {
             'f' => self.set_bonded_mode(match self.world.bonded_mode { BondedFFMode::Uff => BondedFFMode::RigidSp3, BondedFFMode::RigidSp3 => BondedFFMode::Raff, BondedFFMode::Raff => BondedFFMode::Mmff, BondedFFMode::Mmff => BondedFFMode::Uff }),
             'i' => self.set_implicit(!self.implicit),
             '1'..='4' => { let m = EDIT_MODES[c as usize - '1' as usize]; self.kekule_editor.set_edit_mode(m); println!("edit_mode = {m:?}"); }
-            'n' => { self.world.relaxer = None; if self.world.nonbonded.is_some() { self.world.nonbonded = None; println!("nonbonded = None"); } else { let mut nb = NonBondedFF::new(self.world.natoms()); nb.set_cutoff(8.0); self.world.nonbonded = Some(nb); println!("nonbonded = LJ+Coulomb"); } }
-            'm' => { self.world.relaxer = None; if self.world.surface.is_some() { self.world.surface = None; println!("surface = None"); } else { self.world.setup_nacl_surface(LATTICE_A, SURFACE_Z0 as f64, BETA_CHARGE, BETA_MORSE_RATIO, Q_AMP, PLQ_AMP); println!("surface = NaCl"); } self.rebuild_surface_cache(); }
+            'n' => { self.world.relaxer = None; if self.surf_kind == SurfKind::Fitted { println!("the fitted surface needs non-bonded parameters, it is switched off too"); self.set_surface(SurfKind::None); } if self.world.nonbonded.is_some() { self.world.nonbonded = None; println!("nonbonded = None"); } else { let mut nb = NonBondedFF::new(self.world.natoms()); nb.set_cutoff(8.0); self.world.nonbonded = Some(nb); println!("nonbonded = LJ+Coulomb"); } }
+            'm' => self.set_surface(match self.surf_kind { SurfKind::None => SurfKind::Model, SurfKind::Model => SurfKind::Fitted, SurfKind::Fitted => SurfKind::None }),
             '[' => { self.pick_k *= 0.8; println!("pick_k = {}", self.pick_k); }
             ']' => { self.pick_k *= 1.25; println!("pick_k = {}", self.pick_k); }
             '-' => { self.per_frame = (self.per_frame / 2).max(1); println!("per_frame = {}", self.per_frame); }
@@ -876,7 +917,7 @@ impl Ui {
         if let (Some((el, p, note)), Some(i)) = (info, a.selected) {
             for (id, s) in self.info.iter().zip([format!("Atom {i}: {el}"), note.to_string(), format!("pos: {:.3} {:.3} {:.3}", p.x, p.y, p.z), format!("RvdW = {:.3} A", a.params.element_radius_vdw(&el))]) { g.set_label(*id, &s); }
         }
-        g.set_label(self.nb_text, &format!("Non-bonded (N): {}", if a.world.nonbonded.is_some() { "LJ+Coulomb" } else { "None" })); g.set_label(self.surf_text, &format!("Surface (M): {}", if a.world.surface.is_some() { "NaCl" } else { "None" }));
+        g.set_label(self.nb_text, &format!("Non-bonded (N): {}", if a.world.nonbonded.is_some() { "LJ+Coulomb" } else { "None" })); g.set_label(self.surf_text, &format!("Surface (M): {}", match a.surf_kind { SurfKind::None => "None", SurfKind::Model => "NaCl model", SurfKind::Fitted => "NaCl(100) fitted" }));
         g.show(self.clusters, a.broad_phase.is_some()); if let Some(bp) = &a.broad_phase { g.set_label(self.clusters, &format!("Clusters: {}, BP pairs: {}", a.n_clusters, bp.pairs().len())); }
 
         g.show(self.raff, a.world.bonded_mode == BondedFFMode::Raff); g.show(self.pd, a.raff_solver_mode.is_position_based()); g.show(self.hb_group, a.raff_cfg.bmix_end > 0.0); g.show(self.box_group, a.raff_cfg.box_cfg.enabled);

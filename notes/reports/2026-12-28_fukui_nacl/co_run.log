@@ -1,0 +1,18 @@
+charge states
+  H2O: 1 sites, hardness IP-EA 15.95 eV, EA -3.67 eV
+  CH2O: 2 sites, hardness IP-EA 13.35 eV, EA -2.91 eV
+  CH2NH: 2 sites, hardness IP-EA 12.90 eV, EA -2.55 eV
+  C2H4: 1 sites, hardness IP-EA 13.55 eV, EA -2.92 eV
+  pyrrol: 3 sites, hardness IP-EA 11.28 eV, EA -2.99 eV
+  pyridine: 4 sites, hardness IP-EA 10.57 eV, EA -1.29 eV
+
+195 points, 13 sites, 6 molecules, r 2.0-4.0 A. One coefficient set; errors for the molecule left out   (0 s)
+  model              par beta | relative error: fitted  left out | RMS r>=2.6 A [meV] | per left-out molecule, relative
+  P+Q                 3 0.70 |      0.306     0.337  |   50.1 | H2O 0.55 CH2O 0.54 CH2NH 0.30 C2H4 0.15 pyrrol 0.27 pyridine 0.20  coef 78.9 -0.0626
+  P+Q+f-              4 0.70 |      0.305     0.345  |   51.0 | H2O 0.56 CH2O 0.55 CH2NH 0.30 C2H4 0.15 pyrrol 0.28 pyridine 0.23  coef 81.8 -0.0603 -74
+  P+Q+f+              4 0.70 |      0.303     0.358  |   51.1 | H2O 0.55 CH2O 0.63 CH2NH 0.31 C2H4 0.16 pyrrol 0.26 pyridine 0.20  coef 75.5 -0.0691 31.9
+  P+Q+f0              4 0.70 |      0.304     0.348  |   50.7 | H2O 0.55 CH2O 0.58 CH2NH 0.31 C2H4 0.17 pyrrol 0.27 pyridine 0.20  coef 75.3 -0.0685 50.3
+  P+Q+f- /hardness    4 0.70 |      0.304     0.351  |   52.8 | H2O 0.57 CH2O 0.55 CH2NH 0.29 C2H4 0.21 pyrrol 0.27 pyridine 0.24  coef 84.2 -0.0586 -1.64e+03
+  P+Q+f+ /hardness    4 0.70 |      0.304     0.353  |   51.0 | H2O 0.55 CH2O 0.61 CH2NH 0.31 C2H4 0.16 pyrrol 0.27 pyridine 0.20  coef 75.9 -0.0688 365
+  P+Q+rho^b/2         4 0.55 |      0.272     0.308  |   57.7 | H2O 0.51 CH2O 0.42 CH2NH 0.27 C2H4 0.16 pyrrol 0.34 pyridine 0.16  coef 37.5 -0.159 -1.3
+done 0 s

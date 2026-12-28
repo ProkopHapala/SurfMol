@@ -36,7 +36,7 @@ impl StiffOcl {
             pt = vec![Float4::zero(); na.div_ceil(8) * 8 * na]; for i in 0..na { for j in i + 1..na { if let Some([r0, e0, qq]) = p.pair(i, j) { assert!(r0 > 0.0, "StiffOcl::new: R0={r0} of atoms {i},{j}"); pt[(i / 8) * 8 * na + j * 8 + i % 8] = Float4::new(r0 as f32, e0 as f32, qq as f32, 0.0); } } }
         }
         if let Some((s, q)) = surf {
-            assert!(q.len() >= na && s.ntypes == 1, "StiffOcl::new: surface has coefficients for {} atoms of {na}, {} types", q.len(), s.ntypes); t.def("SNX", s.nx); t.def("SNY", s.ny); t.def("SNZ", s.nz);
+            assert!(q.len() >= na && s.ntypes == 1, "StiffOcl::new: surface has coefficients for {} atoms of {na}, {} types", q.len(), s.ntypes); t.def("SNX", s.nx); t.def("SNY", s.ny); t.def("SNZ", s.nz); fl.push(("SURF_ZMIN", s.zmin.max(-1e30)));
             t.floats("LAT", [s.inv_ax, s.inv_ay, s.inv_bx, s.inv_by]); t.floats("KX", s.kx.iter().copied()); t.floats("KY", s.ky.iter().copied()); t.floats("KZ", s.kz.iter().zip(&s.z0).flat_map(|(&k, &z)| [k, z]));
             t.floats("SC", (0..na).flat_map(|i| (0..s.nx * s.ny * s.nz).map(move |c| s.coeffs_q[c] * q[i][2] + s.coeffs_p[c] * q[i][0] + s.coeffs_l[c] * q[i][1])));
         }

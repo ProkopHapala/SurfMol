@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FCC lattice ray marcher</title>
+<meta name="claude:search" content="Interactive WebGL2 sketch of an atomic copper (111) landscape, ray-marched directly on the FCC crystal lattice. Orbit and zoom, poke the surface to send waves through it, dig out atoms or add adatoms, and watch blocks of the crystal wake up and fall asleep. Dark, metallic 3D look; an atomic-scale voxel engine demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#0c0f14;--ink:#f3ece4;--dim:#b3aaa2;--hot:#ff8a4c;--panel:#161a21e8}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#hud{position:fixed;left:calc(14px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));pointer-events:none;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}
+#hud b{font-weight:650}#hud div{color:var(--dim);font-size:13px}
+#ui{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));width:min(560px,calc(100% - 20px));background:var(--panel);border-radius:16px;padding:10px 12px}
+.row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.row>span{width:46px;color:var(--dim);font-size:13px;flex:none}
+button{flex:1;min-height:44px;border:0;border-radius:10px;background:#262c36;color:var(--ink);font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--hot);color:#1d0d04;font-weight:650}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.sl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
+label{font-size:13px;color:var(--dim);display:block}
+input[type=range]{width:100%;height:30px;margin:0;accent-color:var(--hot);display:block}
+#err{position:fixed;inset:20% 16px auto;white-space:pre-wrap;font-size:14px;color:#ffc2a6}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Atomic copper landscape"></canvas>
+<div id="hud"><b id="awake">All asleep</b><div id="perf"></div></div>
+<div id="ui">
+  <div class="row" id="tools"><span>Tap to</span><button data-v="0" aria-pressed="true">Poke</button><button data-v="1" aria-pressed="false">Dig</button><button data-v="2" aria-pressed="false">Add</button></div>
+  <div class="row" id="views"><span>View</span><button data-v="0" aria-pressed="true">Metal</button><button data-v="1" aria-pressed="false">Height</button><button data-v="2" aria-pressed="false">Blocks</button></div>
+  <div class="sl">
+    <label>Atoms to smooth surface<input id="smooth" type="range" min="0" max="1" step="0.01" value="0.55"></label>
+    <label>Wake threshold<input id="thr" type="range" min="0" max="1" step="0.01" value="0.45"></label>
+  </div>
+</div>
+<div id="err"></div>
+
+<script id="fs" type="x-shader">#version 300 es
+precision highp float; precision highp int;
+precision highp usampler3D; precision highp sampler3D; precision highp usampler2D;
+
+// ---------------------------------------------------------------------------
+// UNITS: h = a/2. FCC sites are integer points (x,y,z) with x+y+z even.
+// Nearest-neighbour distance = sqrt(2). Surface normal is [111].
+//
+// STORAGE: primitive (non-orthogonal) indices, so no texel is wasted:
+//   c = i*(1,-1,0) + j*(0,1,-1) + k*(1,1,0),   k = (111) layer number
+// i,j wrap around, so the landscape is infinite and periodic.
+//
+// TRAVERSAL: the Voronoi cell of an FCC site is a rhombic dodecahedron, whose
+// faces lie on 6 plane families (x+-y, y+-z, z+-x). A ray walks from cell to
+// cell with a 6-direction DDA (a cubic grid has 3 directions).
+// ---------------------------------------------------------------------------
+
+uniform usampler3D uOcc;   // bits 0..17: which of 18 neighbours exist; 18..20: element (0 = empty)
+uniform sampler3D  uDisp;  // xyz: displacement of awake atoms, w: speed
+uniform usampler2D uBlk;   // 1: awake block, 2: next to an awake block
+uniform vec2  uRes;
+uniform vec3  uRo, uFw, uRt, uUp;   // camera, in lattice coordinates
+uniform float uRc;         // kernel cutoff; must stay below 1.633 (see collect())
+uniform float uKmax;
+uniform int   uView;
+out vec4 outC;
+
+const float R0 = 0.72;                      // radius of an isolated atom
+const vec3  N111 = vec3(0.57735027);
+const vec3  SUN  = vec3(0.7850,0.0785,0.6145);
+const ivec3 FAM[6] = ivec3[6](ivec3(1,1,0),ivec3(1,-1,0),ivec3(0,1,1),ivec3(0,1,-1),ivec3(1,0,1),ivec3(-1,0,1));
+const ivec3 NB[18] = ivec3[18](
+  ivec3(1,1,0),ivec3(-1,-1,0),ivec3(1,-1,0),ivec3(-1,1,0),
+  ivec3(0,1,1),ivec3(0,-1,-1),ivec3(0,1,-1),ivec3(0,-1,1),
+  ivec3(1,0,1),ivec3(-1,0,-1),ivec3(-1,0,1),ivec3(1,0,-1),
+  ivec3(2,0,0),ivec3(-2,0,0),ivec3(0,2,0),ivec3(0,-2,0),ivec3(0,0,2),ivec3(0,0,-2));
+
+int   layer(ivec3 c){ return (c.x+c.y+c.z)>>1; }
+ivec3 idx(ivec3 c){ int k=layer(c); return ivec3((c.x-k)&63,(-c.z)&63,k); }
+bool  inside(int k){ return k>=0 && k<12; }
+
+ivec3 nearestSite(vec3 p){
+  vec3 r=round(p); ivec3 c=ivec3(r);
+  if(((c.x+c.y+c.z)&1)!=0){            // odd point: move along the axis with the largest residual
+    vec3 d=p-r,a=abs(d);
+    if(a.x>=a.y&&a.x>=a.z) c.x+=d.x<0.?-1:1;
+    else if(a.y>=a.z)      c.y+=d.y<0.?-1:1;
+    else                   c.z+=d.z<0.?-1:1;
+  }
+  return c;
+}
+
+// Ray parameter where the ray leaves the Voronoi cell of c, and the step to the next cell
+float cellExit(ivec3 c, vec3 ro, vec3 rd, out ivec3 stp){
+  vec3 q=vec3(c)-ro; float best=1e9; stp=ivec3(0);
+  for(int f=0;f<6;f++){
+    vec3 n=vec3(FAM[f]); float v=dot(rd,n); int s=v<0.?-1:1;
+    float t=(float(s)*dot(q,n)+1.)/max(abs(v),1e-7);
+    if(t<best){best=t;stp=FAM[f]*s;}
+  }
+  return best;
+}
+
+// --- atoms that can influence the current cell -----------------------------
+// Every site other than these 19 is at least sqrt(8/3)=1.633 from any point of the
+// cell. With a kernel cutoff below that, the field is exact and continuous.
+vec4 P[19]; int nP;
+
+void collect(ivec3 c, uint o){
+  nP=0; ivec3 q=idx(c);
+  bool aw=texelFetch(uBlk,q.xy>>2,0).r>0u;
+  if((o>>18u)!=0u){ vec4 d=aw?texelFetch(uDisp,q,0):vec4(0); P[nP++]=vec4(vec3(c)+d.xyz*.5,d.w); }
+  for(int b=0;b<18;b++){
+    if(((o>>uint(b))&1u)==0u) continue;
+    ivec3 e=c+NB[b]; vec4 d=aw?texelFetch(uDisp,idx(e),0):vec4(0);
+    P[nP++]=vec4(vec3(e)+d.xyz*.5,d.w);
+  }
+}
+
+// Smooth union as a 3-norm of compact kernels q=1-r^2/Rc^2.
+// For a single atom this returns the exact distance r-R0; no exp or sqrt per atom.
+float field(vec3 p){
+  float s=0., i2=1./(uRc*uRc);
+  for(int n=0;n<nP;n++){ vec3 d=p-P[n].xyz; float w=max(0.,1.-dot(d,d)*i2); s+=w*w*w; }
+  return uRc*sqrt(max(0.,1.-pow(s,.33333333)))-R0;
+}
+vec3 normalAt(vec3 p){
+  vec3 g=vec3(0); float i2=1./(uRc*uRc);
+  for(int n=0;n<nP;n++){ vec3 d=p-P[n].xyz; float w=max(0.,1.-dot(d,d)*i2); g+=w*w*d; }
+  return normalize(g+1e-6*N111);
+}
+
+// Primary ray. Empty cells with no neighbours are jumped over in one step.
+bool trace(vec3 ro, vec3 rd, out float t, out ivec3 c){
+  float up=dot(rd,N111), top=1.1547005*(uKmax+1.3), h=dot(ro,N111);
+  t=0.; c=ivec3(0);
+  if(h>top){ if(up>=0.) return false; t=(top-h)/up; }
+  c=nearestSite(ro+rd*t); float eps=.004;
+  for(int i=0;i<280;i++){
+    int k=layer(c);
+    if(k<0||t>110.||(up>0.&&float(k)>uKmax+1.)) return false;
+    ivec3 stp; float te=cellExit(c,ro,rd,stp);
+    uint o=inside(k)?texelFetch(uOcc,idx(c),0).r:0u;
+    if(o!=0u){
+      collect(c,o);
+      for(int m=0;m<20;m++){
+        float d=field(ro+rd*t);
+        if(d<eps*(1.+t*.06)) return true;
+        t+=max(d*.75,.012);
+        if(t>=te) break;
+      }
+    }
+    t=te; c+=stp;
+  }
+  return false;
+}
+
+// Shadow ray: plain touching spheres, one exact test per cell
+float shadow(vec3 ro, vec3 rd){
+  ivec3 c=nearestSite(ro);
+  for(int i=0;i<26;i++){
+    int k=layer(c); if(float(k)>uKmax||k<0) return 1.;
+    if(inside(k)&&(texelFetch(uOcc,idx(c),0).r>>18u)!=0u){
+      vec3 q=vec3(c)-ro; float b=dot(q,rd);
+      if(b>0.&&dot(q,q)-b*b<.46) return 0.;
+    }
+    ivec3 stp; cellExit(c,ro,rd,stp); c+=stp;
+  }
+  return 1.;
+}
+
+vec3 sky(vec3 d){
+  float u=dot(d,N111);
+  vec3 c=mix(vec3(.022,.028,.042),vec3(.004,.006,.013),smoothstep(0.,.7,u));
+  return c+vec3(.085,.040,.024)*exp(-9.*abs(u));
+}
+vec3 env(vec3 d){                       // studio light for the reflections
+  float u=dot(d,N111), s=dot(d,SUN), side=dot(d,vec3(-.4082,-.4082,.8165));
+  return sky(d)*4.+vec3(1.,.93,.85)*(1.6*smoothstep(.70,.96,s)+.30*smoothstep(-.1,1.,u))
+        +vec3(.35,.55,.95)*.65*smoothstep(.45,.9,-side);
+}
+vec3 heat(float x){ x=clamp(x,0.,1.); return vec3(smoothstep(0.,.55,x),smoothstep(.25,.9,x)*.93,smoothstep(.65,1.1,x)*.95+.10*(1.-x)); }
+
+void main(){
+  vec2 uv=(gl_FragCoord.xy*2.-uRes)/min(uRes.x,uRes.y);
+  vec3 rd=normalize(uFw*1.9+uRt*uv.x+uUp*uv.y), bg=sky(normalize(rd-N111*min(0.,dot(rd,N111)))), col=bg;  // the ground fades into the horizon
+  float t; ivec3 c;
+  if(trace(uRo,rd,t,c)){
+    vec3 p=uRo+rd*t, n=normalAt(p);
+    if(dot(n,rd)>0.) n=normalize(n-1.02*rd*dot(n,rd));
+    // element colour and speed, blended with the kernel weights
+    vec3 alb=vec3(0); float ws=0.,sp=0.,i2=1./(uRc*uRc);
+    for(int m=0;m<nP;m++){
+      vec3 d=p-P[m].xyz; float w=max(0.,1.-dot(d,d)*i2); w*=w*w; if(w<=0.) continue;
+      uint e=texelFetch(uOcc,idx(nearestSite(P[m].xyz)),0).r>>18u;
+      alb+=w*(e==1u?vec3(.93,.46,.27):e==2u?vec3(.55,.66,.80):vec3(.90,.88,.82)); ws+=w; sp+=w*P[m].w;
+    }
+    alb/=max(ws,1e-5); sp/=max(ws,1e-5);
+    float ao=clamp(.22+field(p+n*.55)*1.5,.12,1.);
+    float h=dot(p,N111)/1.1547005;
+    float sh=t<60.?shadow(p+n*.09,SUN):1.;
+    float nl=max(dot(n,SUN),0.), fr=pow(1.-max(-dot(n,rd),0.),5.);
+    if(uView==1){
+      vec3 a=heat((h-2.5)/(uKmax-2.));
+      col=a*(.30+.70*nl*mix(.45,1.,sh))*mix(.45,1.,ao)*1.25;
+    }else{
+      if(uView==2){
+        ivec2 b=idx(c).xy>>2; uint s=texelFetch(uBlk,b,0).r;
+        vec3 g=((b.x+b.y)&1)==0?vec3(.30,.33,.38):vec3(.23,.255,.30);
+        alb=(s&1u)!=0u?vec3(1.,.36,.12):(s&2u)!=0u?mix(g,vec3(.95,.72,.25),.45):g;
+      }
+      vec3 r=reflect(rd,n), F=mix(alb,vec3(1),fr*.8);
+      vec3 hv=normalize(SUN-rd); float sN=pow(max(dot(n,hv),0.),70.);
+      col=alb*(vec3(.10,.12,.16)*(.6+.4*dot(n,N111))+vec3(1.,.93,.84)*nl*sh*.75)*ao
+         +F*env(r)*ao*mix(.35,.62,sh)+F*sN*2.2*sh;
+    }
+    col+=vec3(1.,.33,.07)*pow(sp,.85)*1.7;                 // kinetic glow of awake atoms
+    col=mix(bg,col,exp(-pow(t*.0137,4.)));
+  }
+  col=col/(1.+col*.42);
+  outC=vec4(pow(max(col,0.),vec3(1./2.2)),1.);
+}
+</script>
+
+<script>
+{
+const $=i=>document.getElementById(i), cv=$('cv');
+const fail=m=>{$('err').textContent=m};
+const L=64,NZ=12,N=L*L*NZ,B=4,NB_=L/B;
+const id=(i,j,k)=>(i&63)+L*((j&63)+L*k);
+
+/* ---------- crystal ---------- */
+const NBR=[[1,1,0],[-1,-1,0],[1,-1,0],[-1,1,0],[0,1,1],[0,-1,-1],[0,1,-1],[0,-1,1],[1,0,1],[-1,0,-1],[-1,0,1],[1,0,-1],
+           [2,0,0],[-2,0,0],[0,2,0],[0,-2,0],[0,0,2],[0,0,-2]];
+const DI=NBR.map(([x,y,z])=>{const k=(x+y+z)/2;return[x-k,-z,k]});
+const el=new Uint8Array(N), occ=new Uint32Array(N), nbr=new Int32Array(N*18);
+for(let k=0;k<NZ;k++)for(let j=0;j<L;j++)for(let i=0;i<L;i++){const a=id(i,j,k);
+  DI.forEach(([di,dj,dk],b)=>{const kk=k+dk;nbr[a*18+b]=kk<0||kk>=NZ?-1:id(i+di,j+dj,kk)})}
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const wrapd=d=>d-L*Math.round(d/L);
+const lat=(di,dj)=>[di-dj/2,dj*.8660254];              // in-plane position, nearest-neighbour units
+const below=[1,5,9].map(b=>b);                          // neighbours in the layer underneath
+const nBelow=a=>below.reduce((s,b)=>{const n=nbr[a*18+b];return s+(n>=0&&el[n]?1:0)},0);
+function terrain(){
+  const w=2*Math.PI/L;
+  for(let k=0;k<NZ;k++)for(let j=0;j<L;j++)for(let i=0;i<L;i++){
+    const u=(i+k/3)*w,v=(j+2*k/3)*w;
+    const f=Math.sin(u)+.8*Math.sin(v+1.3)+.5*Math.sin(2*u-v+.7)+.35*Math.sin(3*v+2*u)+.25*Math.sin(4*u+3*v+2);
+    let h=Math.round(5.4+1.0*f);
+    const [x,y]=lat(wrapd(i+k/3-32),wrapd(j+2*k/3-32)),r=Math.hypot(x,y);
+    if(r<12.5)h=5;                                       // flat terrace for the corral
+    const a=id(i,j,k);
+    el[a]=k<=Math.max(3,Math.min(9,h))&&(k===0||nBelow(a)===3)?1:0;
+  }
+  for(let n=0;n<14;n++){                                 // a ring of adatoms: quantum corral
+    const q=n/14*2*Math.PI,x=8*Math.cos(q),y=8*Math.sin(q);let best=1e9,ba=0;
+    for(let j=0;j<L;j++)for(let i=0;i<L;i++){const p=lat(wrapd(i+2-32),wrapd(j+4-32)),d=Math.hypot(p[0]-x,p[1]-y);if(d<best){best=d;ba=id(i,j,6)}}
+    el[ba]=2;
+  }
+  for(let n=0;n<90;n++){                                 // stray adatoms and vacancies
+    const i=rnd()*L|0,j=rnd()*L|0;let k=NZ-2;while(k>0&&!el[id(i,j,k)])k--;
+    const [x,y]=lat(wrapd(i+k/3-32),wrapd(j+2*k/3-32));if(Math.hypot(x,y)<11)continue;
+    if(n%3){const a=id(i,j,k+1);if(k<9&&nBelow(a)===3)el[a]=n%4?1:3}else if(k>3)el[id(i,j,k)]=0;
+  }
+}
+terrain();
+let kmax=0,total=0;
+function masks(){kmax=0;total=0;
+  for(let a=0;a<N;a++){let m=el[a]<<18;if(el[a]){total++;kmax=Math.max(kmax,a/(L*L)|0)}
+    for(let b=0;b<18;b++){const n=nbr[a*18+b];if(n>=0&&el[n])m|=1<<b}occ[a]=m}}
+masks();
+
+/* ---------- dynamics: harmonic nearest-neighbour bonds, only in awake blocks ---------- */
+const u=new Float32Array(N*3),v=new Float32Array(N*3),F=new Float32Array(N*3),Fs=new Float32Array(N*3);
+const on=new Uint8Array(NB_*NB_),calm=new Uint16Array(NB_*NB_),blk=new Uint8Array(NB_*NB_);
+const S=.70710678;let thr=.004,awake=0;
+function force(bk){                                       // returns largest change of force since the block fell asleep
+  const bi=bk%NB_*B,bj=(bk/NB_|0)*B;let mx=0;
+  for(let k=1;k<NZ;k++)for(let j=bj;j<bj+B;j++)for(let i=bi;i<bi+B;i++){
+    const a=i+L*(j+L*k);if(!el[a])continue;
+    const p=a*3,x=u[p],y=u[p+1],z=u[p+2];let fx=-.03*x,fy=-.03*y,fz=-.03*z;
+    const m=occ[a],q=a*18;
+    for(let b=0;b<12;b++)if(m>>b&1){const e=NBR[b],o=nbr[q+b]*3;
+      const d=.5*(e[0]*(u[o]-x)+e[1]*(u[o+1]-y)+e[2]*(u[o+2]-z));fx+=e[0]*d;fy+=e[1]*d;fz+=e[2]*d}
+    F[p]=fx;F[p+1]=fy;F[p+2]=fz;
+    const c=Math.max(Math.abs(fx-Fs[p]),Math.abs(fy-Fs[p+1]),Math.abs(fz-Fs[p+2]));if(c>mx)mx=c;
+  }
+  return mx;
+}
+function eachAtom(bk,f){const bi=bk%NB_*B,bj=(bk/NB_|0)*B;for(let k=0;k<NZ;k++)for(let j=bj;j<bj+B;j++)for(let i=bi;i<bi+B;i++)f(i+L*(j+L*k),k)}
+const wake=bk=>{if(!on[bk]){on[bk]=1;calm[bk]=0}};
+const near=(bk,f)=>{const x=bk%NB_,y=bk/NB_|0;for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++)if(dx||dy)f((x+dx+NB_)%NB_+NB_*((y+dy+NB_)%NB_))};
+function step(){
+  const dt=.27,act=[];for(let b=0;b<on.length;b++)if(on[b])act.push(b);
+  if(!act.length)return;
+  const rim=new Set();for(const b of act)near(b,n=>{if(!on[n])rim.add(n)});
+  const Fm=act.map(force);
+  for(const b of rim)if(force(b)>thr)wake(b);             // accumulated force change wakes a neighbour
+  act.forEach((b,q)=>{let mv=0;
+    eachAtom(b,(a,k)=>{if(!el[a]||!k)return;const g=k<3?.90:.988;
+      for(let p=a*3;p<a*3+3;p++){v[p]=(v[p]+F[p]*dt)*g;u[p]=Math.max(-.27,Math.min(.27,u[p]+v[p]*dt));const s=Math.abs(v[p]);if(s>mv)mv=s}});
+    calm[b]=mv<thr*.8&&Fm[q]<thr*1.2?calm[b]+1:0;
+    if(calm[b]>25){on[b]=0;eachAtom(b,a=>{for(let p=a*3;p<a*3+3;p++){v[p]=0;Fs[p]=F[p]}})}   // keep u: frozen stress
+  });
+}
+const posOf=(i,j,k)=>[i+k,-i+j+k,-j];
+function kick(c,amp,dir){                                 // gaussian impulse around site c
+  const k0=(c[0]+c[1]+c[2])/2,i0=c[0]-k0,j0=-c[2];
+  for(let k=Math.max(1,k0-3);k<Math.min(NZ,k0+4);k++)for(let j=j0-7;j<=j0+7;j++)for(let i=i0-7;i<=i0+7;i++){
+    const a=id(i,j,k);if(!el[a])continue;const p=posOf(i,j,k),r2=(p[0]-c[0])**2+(p[1]-c[1])**2+(p[2]-c[2])**2;
+    const g=amp*Math.exp(-r2/7);if(g<.004)continue;
+    for(let q=0;q<3;q++)v[a*3+q]+=g*dir[q];wake(((i&63)>>2)+NB_*((j&63)>>2));
+  }
+}
+
+/* ---------- WebGL ---------- */
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
+if(!gl){fail('This sketch needs WebGL2, which this browser does not offer.')}
+else{
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))fail(gl.getShaderInfoLog(o));return o};
+const pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,'#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}'));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,$('fs').textContent.trim()));gl.linkProgram(pr);
+if(!gl.getProgramParameter(pr,gl.LINK_STATUS))fail(gl.getProgramInfoLog(pr)||'Shader link failed');
+gl.useProgram(pr);gl.bindVertexArray(gl.createVertexArray());gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+const U=n=>gl.getUniformLocation(pr,n),un={};['uRes','uRo','uFw','uRt','uUp','uRc','uKmax','uView','uOcc','uDisp','uBlk'].forEach(n=>un[n]=U(n));
+const tex=(unit,tgt)=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(tgt,t);
+  for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(tgt,p,gl.NEAREST);
+  for(const p of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(tgt,p,gl.CLAMP_TO_EDGE)};
+tex(0,gl.TEXTURE_3D);gl.texStorage3D(gl.TEXTURE_3D,1,gl.R32UI,L,L,NZ);
+tex(1,gl.TEXTURE_3D);gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA8_SNORM,L,L,NZ);
+tex(2,gl.TEXTURE_2D);gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8UI,NB_,NB_);
+gl.uniform1i(un.uOcc,0);gl.uniform1i(un.uDisp,1);gl.uniform1i(un.uBlk,2);
+const disp=new Int8Array(N*4);
+const upOcc=()=>{gl.activeTexture(gl.TEXTURE0);gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,L,L,NZ,gl.RED_INTEGER,gl.UNSIGNED_INT,occ)};
+function upDyn(){
+  blk.fill(0);awake=0;
+  for(let b=0;b<on.length;b++)if(on[b]){blk[b]|=1;near(b,n=>{blk[n]|=2});
+    eachAtom(b,a=>{const p=a*3,q=a*4;if(el[a])awake++;for(let s=0;s<3;s++)disp[q+s]=u[p+s]*254;
+      disp[q+3]=Math.min(127,Math.hypot(v[p],v[p+1],v[p+2])*800)})}
+  else if(calm[b]){calm[b]=0;eachAtom(b,a=>{disp[a*4+3]=0})}
+  gl.activeTexture(gl.TEXTURE1);gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,L,L,NZ,gl.RGBA,gl.BYTE,disp);
+  gl.activeTexture(gl.TEXTURE2);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,NB_,NB_,gl.RED_INTEGER,gl.UNSIGNED_BYTE,blk);
+}
+upOcc();upDyn();
+
+/* ---------- camera (kept in lattice coordinates) ---------- */
+const add=(a,b,s=1)=>[a[0]+b[0]*s,a[1]+b[1]*s,a[2]+b[2]*s],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm=a=>{const l=Math.hypot(...a);return a.map(x=>x/l)};
+const EX=norm([1,-1,0]),EY=norm([1,1,-2]),EZ=norm([1,1,1]);
+const cam={yaw:-.75,pit:.62,d:46,t:posOf(30,28,6)};let C;
+function camera(){
+  const cp=Math.cos(cam.pit),sp=Math.sin(cam.pit);
+  let b=add(add(EX.map(x=>x*cp*Math.cos(cam.yaw)),EY,cp*Math.sin(cam.yaw)),EZ,sp);
+  const fw=b.map(x=>-x),rt=norm(cross(fw,EZ));C={ro:add(cam.t,b,cam.d),fw,rt,up:cross(rt,fw)};
+}
+let smooth=.55,view=0,tool=0,dirty=true,scale=.6,cap=1,ema=16,last=0,moving=0;
+function draw(full){
+  const dpr=Math.min(devicePixelRatio||1,2)*(full?Math.min(1,Math.max(scale,.8)):scale);
+  const w=Math.max(2,cv.clientWidth*dpr|0),h=Math.max(2,cv.clientHeight*dpr|0);
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  gl.viewport(0,0,w,h);gl.uniform2f(un.uRes,w,h);camera();
+  gl.uniform3fv(un.uRo,C.ro);gl.uniform3fv(un.uFw,C.fw);gl.uniform3fv(un.uRt,C.rt);gl.uniform3fv(un.uUp,C.up);
+  gl.uniform1f(un.uRc,.86+.68*smooth);gl.uniform1f(un.uKmax,kmax);gl.uniform1i(un.uView,view);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+let still=false;
+function frame(now){
+  const dt=now-last;last=now;const busy=on.includes(1);
+  if(busy){step();upDyn();dirty=true}
+  if(dirty){
+    if(moving>3&&dt<400){ema+=(dt-ema)*.12;
+      if(ema>25&&scale>.3){cap=scale*.95;scale=Math.max(.3,scale*.85);ema=17}
+      else if(ema<17.6&&scale<cap-.02)scale=Math.min(cap,scale+.004)}
+    draw(false);dirty=false;moving++;still=false;
+    $('perf').textContent=`${Math.round(1000/ema)} fps · ${cv.width}×${cv.height} px`;
+  }else{moving=0;if(!still){draw(true);still=true}}       // nothing changes: one sharp frame, then no GPU work
+  $('awake').textContent=awake&&busy?`${awake.toLocaleString('en')} of ${total.toLocaleString('en')} atoms awake`:`All ${total.toLocaleString('en')} atoms asleep`;
+  if(!window.__stop)requestAnimationFrame(frame);
+}
+
+/* ---------- picking: the same rhombic-dodecahedron walk on the CPU ---------- */
+function site(p){const c=p.map(Math.round);if((c[0]+c[1]+c[2])&1){const d=p.map((x,i)=>x-c[i]),a=d.map(Math.abs),m=a.indexOf(Math.max(...a));c[m]+=d[m]<0?-1:1}return c}
+function pick(px,py){
+  camera();const w=cv.clientWidth,h=cv.clientHeight,m=Math.min(w,h),x=(2*px-w)/m,y=(h-2*py)/m;
+  const rd=norm(add(add(C.fw.map(q=>q*1.9),C.rt,x),C.up,y));
+  let t=0;const top=1.1547*(kmax+1.3),hh=dot(C.ro,EZ),up=dot(rd,EZ);if(hh>top){if(up>=0)return;t=(top-hh)/up}
+  let c=site(add(C.ro,rd,t));
+  for(let n=0;n<300;n++){
+    const k=(c[0]+c[1]+c[2])/2;if(k<0)return;
+    const q=add(c,C.ro,-1);
+    if(k<NZ&&el[id(c[0]-k,-c[2],k)]){const b=dot(q,rd),e=.5-(dot(q,q)-b*b);if(e>0)return{c,p:add(C.ro,rd,b-Math.sqrt(e))}}
+    let best=1e9,s;for(let f=0;f<12;f++){const d=dot(rd,NBR[f]);if(d<=1e-7)continue;const te=(dot(q,NBR[f])+1)/d;if(te<best){best=te;s=NBR[f]}}
+    c=add(c,s);
+  }
+}
+const cell=c=>{const k=(c[0]+c[1]+c[2])/2;return[id(c[0]-k,-c[2],k),k]};
+function tap(px,py){
+  const h=pick(px,py);if(!h)return;
+  if(tool===0)kick(h.c,.65,EZ.map(x=>-x));
+  else if(tool===1){const [a,k]=cell(h.c);if(!k)return;el[a]=0;for(let p=a*3;p<a*3+3;p++)u[p]=v[p]=Fs[p]=0;for(let q=0;q<4;q++)disp[a*4+q]=0;masks();upOcc();kick(h.c,.16,EZ)}
+  else{let best=1e9,bc;
+    for(let f=0;f<12;f++){const c=add(h.c,NBR[f]),[a,k]=cell(c);if(k<1||k>NZ-2||el[a])continue;
+      let n=0;for(let b=0;b<12;b++){const o=nbr[a*18+b];if(o>=0&&el[o])n++}if(n<3)continue;
+      const d=Math.hypot(...add(c,h.p,-1));if(d<best){best=d;bc=c}}
+    if(!bc)return;const [a]=cell(bc);el[a]=2;for(let p=a*3;p<a*3+3;p++)u[p]=v[p]=Fs[p]=0;masks();upOcc();kick(bc,.2,EZ.map(x=>-x))}
+  dirty=true;
+}
+
+/* ---------- input ---------- */
+const pts=new Map();let moved=0,multi=false,pd=0,pm=null;
+const mid=()=>{const a=[...pts.values()];return[(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)]};
+const pan=(dx,dy)=>{const s=cam.d/1.9*2/Math.min(cv.clientWidth,cv.clientHeight),f=norm(cross(EZ,C.rt));cam.t=add(add(cam.t,C.rt,-dx*s),f,dy*s)};
+cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catch{}pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===1){moved=0;multi=false}else{multi=true;pm=mid()}});
+cv.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+  if(pts.size===2){const m=mid();cam.d=Math.max(7,Math.min(85,cam.d*pm[2]/Math.max(m[2],1)));pan(m[0]-pm[0],m[1]-pm[1]);pm=m}
+  else if(pts.size===1&&moved>8){if(e.buttons&2||e.shiftKey)pan(dx,dy);else{cam.yaw-=dx*.007;cam.pit=Math.max(.09,Math.min(1.5,cam.pit+dy*.006))}}
+  dirty=true});
+const end=e=>{if(!pts.delete(e.pointerId))return;if(e.type==='pointerup'&&!pts.size&&!multi&&moved<=8)tap(e.clientX,e.clientY);if(pts.size===1)moved=99};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{e.preventDefault();cam.d=Math.max(7,Math.min(85,cam.d*Math.exp(e.deltaY*.001)));dirty=true},{passive:false});
+addEventListener('resize',()=>{dirty=true});
+const group=(g,f)=>$(g).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$(g).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));f(+b.dataset.v);dirty=true});
+group('tools',x=>tool=x);group('views',x=>view=x);
+$('smooth').addEventListener('input',e=>{smooth=+e.target.value;dirty=true});
+const setThr=()=>{thr=.0006*Math.pow(60,+$('thr').value)};$('thr').addEventListener('input',setThr);setThr();
+window.__t={cam,tap,step,upDyn,draw,on,u,v,set:(a,b)=>{view=a;smooth=b},setScale:s=>{scale=s},awake:()=>awake};
+requestAnimationFrame(frame);
+}
+}
+</script>
+</body>
+</html>

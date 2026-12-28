@@ -29,7 +29,7 @@ impl MolWorld {
     pub fn setup_relax(&mut self, mode: BondedFFMode, ff: Box<dyn StiffFF>, u: &[Vec3d], cfg: StiffCfg) {
         let n = self.natoms(); let nb = self.nonbonded.as_ref().map(|nb| { let rc = nb.rcut2.sqrt(); PairFF::new(nb, if rc < 1e100 { rc } else { f64::INFINITY }) });
         let mut x = self.dyn_atoms.apos()[..n].to_vec(); x.extend_from_slice(u); let mut s = StiffRelax::new(ff, nb, &x, &vec![MASS; n], cfg);
-        if let Some(surf) = &self.surface { let nb = self.nonbonded.as_ref().expect("MolWorld::setup_relax: a surface needs `nonbonded`, which holds its coefficients plqs"); let plqs = nb.plqs.as_slice()[..n].to_vec(); assert!(plqs.iter().any(|p| p[0] != 0.0), "MolWorld::setup_relax: plqs are all zero, call nonbonded.make_plqs"); s.site = Some(Box::new(SurfSite { scratch: SurfaceScratch::new(surf), surf: surf.clone(), plqs })); }
+        if let Some(surf) = &self.surface { let nb = self.nonbonded.as_ref().expect("MolWorld::setup_relax: a surface needs `nonbonded`, which holds its coefficients plqs"); let plqs = crate::mol_world::surf_plqs(surf, nb)[..n].to_vec(); assert!(plqs.iter().any(|p| p[0] != 0.0), "MolWorld::setup_relax: plqs are all zero, call nonbonded.make_plqs"); s.site = Some(Box::new(SurfSite { scratch: SurfaceScratch::new(surf), surf: surf.clone(), plqs })); }
         self.bonded_mode = mode; self.relaxer = Some(s); self.relax_pool.clear();
         #[cfg(feature = "opencl")] { self.relax_gpu = None; } // it has the old parameters
     }
@@ -67,7 +67,7 @@ impl MolWorld {
 impl MolWorld {
     /// Prepare the GPU for up to `nrep` replicas (geometries) of this system per call. Takes forcefield, non-bonded parameters, surface, fixed atoms and settings from `relaxer` as they are now, so call it after `setup_relax_*`, and again after any change of them.
     pub fn setup_relax_gpu(&mut self, nrep: usize) {
-        let s = self.relaxer.as_ref().expect("MolWorld::setup_relax_gpu: call setup_relax_uff, _mmff or _ports first"); let surf = self.surface.as_ref().map(|f| (f, self.nonbonded.as_ref().expect("MolWorld::setup_relax_gpu: a surface needs `nonbonded`").plqs.as_slice()));
+        let s = self.relaxer.as_ref().expect("MolWorld::setup_relax_gpu: call setup_relax_uff, _mmff or _ports first"); let surf = self.surface.as_ref().map(|f| (f, crate::mol_world::surf_plqs(f, self.nonbonded.as_ref().expect("MolWorld::setup_relax_gpu: a surface needs `nonbonded`"))));
         let ocl = oclff::StiffOcl::new(s, surf, nrep).unwrap_or_else(|e| panic!("MolWorld::setup_relax_gpu: {nrep} replicas of {} atoms: {e}", self.natoms())); let z = vec![numtypes::VEC3D_ZERO; nrep * ocl.n]; self.relax_gpu = Some(RelaxGpu { ocl, x: z.clone(), y: z });
     }
     /// Relax replicas `apos[r*natoms + i]` in place until max|F| < `fconv` [eV/Å] (single precision: 1e-3 is safe) or `nmax` steps; one result per replica in `out`, check `converged` and `error`. `dyn_atoms` are not used. Efficient for thousands of replicas.

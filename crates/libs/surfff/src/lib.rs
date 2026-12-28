@@ -145,9 +145,30 @@ pub struct SurfaceFolded {
 
     pub kx_int: Option<Vec<usize>>, pub ky_int: Option<Vec<usize>>,
     pub kx_max: usize, pub ky_max: usize,
+
+    /// Below this height the energy goes on as a straight line in z: exponentials of different signs would make false holes there. -inf: no limit. See `weakest_push`.
+    pub zmin: f64,
+    /// Some(alpha): the Pauli and London channels are Morse terms of this exponent, so atoms need `req2plq_morse(req, alpha)`. None: coefficients of atoms are up to the caller, as in `setup_nacl_surface`.
+    pub morse_alpha: Option<f64>,
+    /// Ions of one cell, for drawing; empty if unknown.
+    pub ions: Vec<Ion>,
 }
 
+/// Ion of the substrate: element, position, charge, radius for drawing.
+#[derive(Clone, Debug)] pub struct Ion { pub elem: String, pub pos: Vec3d, pub q: f64, pub radius: f64 }
+
 impl SurfaceFolded {
+    /// Table of a fitted surface (`data/surfaces/*.dat`, made by `scripts/faf_npz2dat.py`), with its top layer of ions at `z_top`.
+    pub fn load(path: &std::path::Path, z_top: f64) -> Result<Self, String> { let s = std::fs::read_to_string(path).map_err(|e| format!("SurfaceFolded::load: {}: {e}", path.display()))?; Self::parse(&s, z_top).map_err(|e| format!("SurfaceFolded::load: {}: {e}", path.display())) }
+    pub fn parse(text: &str, z_top: f64) -> Result<Self, String> {
+        let (mut head, mut ions, mut coef) = (std::collections::HashMap::<&str, Vec<f64>>::new(), Vec::new(), Vec::new());
+        for (i, l) in text.lines().enumerate() { let w: Vec<&str> = l.split_whitespace().collect(); if w.is_empty() || w[0].starts_with('#') { continue; } let k = if w[0] == "atom" { 2 } else { 1 }; let v = w.iter().skip(k).map(|x| x.parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("line {}: {l:?} has something that is not a finite number", i + 1))?;
+            match w[0] { "atom" if v.len() == 5 => ions.push(Ion { elem: w[1].to_string(), pos: Vec3d::new(v[0], v[1], v[2] + z_top), q: v[3], radius: v[4] }), "coef" if v.len() == 6 => coef.push(v), "lattice" | "morse_alpha" | "range" | "line_below" | "kx" | "ky" | "kz" => { if head.insert(w[0], v).is_some() { return Err(format!("line {}: second {:?}", i + 1, w[0])); } } _ => return Err(format!("line {}: not understood: {l:?}", i + 1)) } }
+        let mut get = |k: &str, n: usize| head.remove(k).filter(|v| if n > 0 { v.len() == n } else { !v.is_empty() }).ok_or_else(|| format!("line {k:?} is missing or has a wrong number of values")); let (lat, al, range, kx, ky, kz) = (get("lattice", 4)?, get("morse_alpha", 1)?[0], get("range", 2)?, get("kx", 0)?, get("ky", 0)?, get("kz", 0)?); let zl = get("line_below", 1)?[0]; if zl > range[0] { return Err(format!("line_below {zl} is inside of the fitted range {range:?}")); } let nz = kz.len();
+        let mut s = Self::new(lat[0], lat[2], lat[1], lat[3], kx, ky, kz, vec![range[0] + z_top; nz], 1); s.zmin = zl + z_top; s.morse_alpha = Some(al); s.ions = ions; let mut seen = vec![false; s.nbasis()];
+        for c in &coef { let (x, y, z) = (c[0] as usize, c[1] as usize, c[2] as usize); if x >= s.nx || y >= s.ny || z >= s.nz { return Err(format!("coef {x} {y} {z} outside of {} {} {}", s.nx, s.ny, s.nz)); } let b = x + s.nx * (y + s.ny * z); if std::mem::replace(&mut seen[b], true) { return Err(format!("coef {x} {y} {z} given twice")); } s.set_coeffs(0, b, c[5], c[3], c[4]); }
+        if let Some(b) = seen.iter().position(|x| !x) { return Err(format!("{} coefficients of {}, first missing is number {b}", coef.len(), seen.len())); } Ok(s)
+    }
     pub fn new(ax: f64, bx: f64, ay: f64, by: f64,
                kx: Vec<f64>, ky: Vec<f64>, kz: Vec<f64>, z0: Vec<f64>, ntypes: usize) -> Self {
         let det = ax * by - bx * ay;
@@ -184,6 +205,7 @@ impl SurfaceFolded {
             ntypes,
 
             kx_int, ky_int, kx_max, ky_max,
+            zmin: f64::NEG_INFINITY, morse_alpha: None, ions: Vec::new(),
         }
     }
 
@@ -226,10 +248,11 @@ impl SurfaceFolded {
             }
         }
 
+        let zc = z.max(self.zmin); // below zmin a straight line with the slope at zmin
         for i in 0..nz {
-            let dz = z - self.z0[i];
+            let dz = zc - self.z0[i];
             let bz_i = (-self.kz[i] * dz).exp();
-            s.bz[i] = bz_i;
+            s.bz[i] = bz_i * (1.0 - self.kz[i] * (z - zc));
             s.dbz[i] = -self.kz[i] * bz_i;
         }
     }
@@ -263,6 +286,12 @@ impl SurfaceFolded {
         [c_p, c_l, req[2], req[3]]
     }
 
+    /// Smallest upward force [eV/Å] on an atom at `zmin`, on a 16 x 16 grid over the cell, and where. Below `zmin` the force stays the same, so if it is not positive the atom would sink into the crystal.
+    pub fn weakest_push(&self, plq: [f64; 4]) -> (f64, Vec3d) { let mut sc = SurfaceScratch::new(self); (0..256).map(|i| { let (u, v) = ((i % 16) as f64 / 16.0, (i / 16) as f64 / 16.0); let x = Vec3d::new(self.ax * u + self.bx * v, self.ay * u + self.by * v, self.zmin); (self.eval_atom_scratch(x, plq, &mut sc).1.z, x) }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap() }
+
+    /// Coefficients of an atom for a surface with `morse_alpha`. `req[1]` is sqrt(EvdW), as from `get_reqh`. Ported from FireCore cpp/common/math/Forces.h:REQ2PLQ.
+    #[inline(always)] pub fn req2plq_morse(req: [f64; 4], alpha: f64) -> [f64; 4] { let e = (alpha * req[0]).exp(); let c_l = e * req[1]; [e * c_l, c_l, req[2], e * e * req[3]] }
+
     #[inline(always)] pub fn eval_atom(&self, pos: Vec3d, plq: [f64; 4]) -> (f64, Vec3d) {
         let mut scratch = SurfaceScratch::new(self);
         self.eval_atom_scratch(pos, plq, &mut scratch)
@@ -278,7 +307,7 @@ impl SurfaceFolded {
     /// plq = [Pauli, London, Q, Hb] precomputed per-atom coefficients.
     #[inline(always)] pub fn eval_atom_scratch(&self, pos: Vec3d, plq: [f64; 4], s: &mut SurfaceScratch) -> (f64, Vec3d) { let (e, f, _) = self.eval_atom_zz(pos, plq, s); (e, f) }
 
-    /// As `eval_atom_scratch`, and the curvature d²E/dz² (stiffness of the wall for implicit solvers).
+    /// As `eval_atom_scratch`, and the curvature d²E/dz² (stiffness of the wall for implicit solvers; below `zmin`, where it is zero, that at `zmin`, which keeps steps short).
     #[inline(always)] pub fn eval_atom_zz(&self, pos: Vec3d, plq: [f64; 4], s: &mut SurfaceScratch) -> (f64, Vec3d, f64) {
         let u = self.inv_ax * pos.x + self.inv_ay * pos.y;
         let v = self.inv_bx * pos.x + self.inv_by * pos.y;

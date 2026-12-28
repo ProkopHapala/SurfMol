@@ -208,8 +208,9 @@ inline float soft_pairs(St* S){ // PairFF::eval_soft at X
 inline float surface(St* S){
     float E=0.0f;
     LOOP(i,NAT){ const float3 x=VC(XT,i).xyz; const float u=TF(F_LAT,0)*x.x+TF(F_LAT,1)*x.y, v=TF(F_LAT,2)*x.x+TF(F_LAT,3)*x.y; float eu=0.0f, ev=0.0f, ez=0.0f, ezz=0.0f; int c=F_SC+i*SNX*SNY*SNZ;
-        LOOP(iz,SNZ){ const float kz=TF(F_KZ,2*iz), bz=exp(-kz*(x.z-TF(F_KZ,2*iz+1))); float s=0.0f; LOOP(iy,SNY){ const float ky=TF(F_KY,iy), py=6.2831853f*ky*(v-floor(v)), by=cos(py), dy=-6.2831853f*ky*sin(py);
-            LOOP(ix,SNX){ const float kx=TF(F_KX,ix), px=6.2831853f*kx*(u-floor(u)), bx=cos(px), q=S->tf[c++]*bz; s+=q*bx*by; eu-=q*6.2831853f*kx*sin(px)*by; ev+=q*bx*dy; } } E+=s; ez-=kz*s; ezz+=kz*kz*s; }
+        const float zc=max(x.z,SURF_ZMIN); // below it a straight line in z: b = 1-kz*(z-zc), otherwise b = 1
+        LOOP(iz,SNZ){ const float kz=TF(F_KZ,2*iz), bz=exp(-kz*(zc-TF(F_KZ,2*iz+1))), b=1.0f-kz*(x.z-zc); float s=0.0f; LOOP(iy,SNY){ const float ky=TF(F_KY,iy), py=6.2831853f*ky*(v-floor(v)), by=cos(py), dy=-6.2831853f*ky*sin(py);
+            LOOP(ix,SNX){ const float kx=TF(F_KX,ix), px=6.2831853f*kx*(u-floor(u)), bx=cos(px), q=S->tf[c++]*bz; s+=q*bx*by; eu-=q*b*6.2831853f*kx*sin(px)*by; ev+=q*b*bx*dy; } } E+=s*b; ez-=kz*s; ezz+=kz*kz*s; }
         ADDF(i,-(float3)(eu*TF(F_LAT,0)+ev*TF(F_LAT,2), eu*TF(F_LAT,1)+ev*TF(F_LAT,3), ez)); if(ezz>0.0f) add_diag(S,i,(float3)(0.0f,0.0f,ezz)); }
     return E;
 }
@@ -278,7 +279,7 @@ __kernel void relax(int niter, float fconv, __global float4* B, __global float* 
                 const int r=su.x; LOOP(i,NN) xout[r*NN+i]=VC(X,i); of[r]=(float2)(Es+Eo,fm); oi[r]=(int4)(S->err ? S->err : (fm<fconv ? OK_CONV : 0), st.y, st.w, S->ncore); atomic_inc(cnt+1);
                 su=(int4)(atomic_inc(cnt),0,0,0); st.y=0; st.w=0; S->err=0; if(su.x<nrep){ st.x=NEW; LOOP(i,NN) VC(XT,i)=xin[su.x*NN+i]; } else st.x=IDLE; continue;
             }
-            if(!new){ const float d= pw<0.0f ? 0.0f : DAMP; LOOP(i,NAT) VC(V,i)*=d; h= pw<0.0f ? max(h*H_DEC,H_MIN) : min(h*H_INC,H_MAX); }
+            if(!new){ const float d= pw<=0.0f ? 0.0f : DAMP; LOOP(i,NAT) VC(V,i)*=d; h= pw<=0.0f ? max(h*H_DEC,H_MIN) : min(h*H_INC,H_MAX); }
             const float a=1.0f/(ACC*h*h); tr=0.0f; float ct=0.0f; LOOP(i,NAT){ const float3 dy=VC(V,i).xyz*h+VC(FS,i).xyz/(a*ms[i]); VC(DX,i).xyz=dy; tr+=dy*ms[i]; ct+=ms[i]; }
 #if SURF
             tr=0.0f;

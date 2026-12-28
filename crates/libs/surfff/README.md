@@ -32,6 +32,8 @@ where `bx`, `by` are Fourier harmonics (cos/sin of integer multiples of lattice 
 
 - **NaCl surface template** (`setup_nacl_surface`) — constructs a NaCl-like substrate with 3 z-basis layers: `iz=0` Pauli repulsion (kz = 2·β_morse, steeper), `iz=1` London attraction (kz = β_morse), `iz=2` electrostatics (kz = β_charge, slower decay). X/Y harmonics `k=[0,1]` give period a/2 matching Na-Cl spacing. Charge pattern: checkerboard with +1 at Na sites, -1 at Cl sites. Pauli prefactor amplified 40× to overcome the atomic P<<L ratio and create a proper minimum ~1.5 Å above the surface.
 
+- **Fitted surfaces** (`SurfaceFolded::load`) — reads `data/surfaces/*.dat`, made from SPAMMM fits by `scripts/faf_npz2dat.py`. Pauli and London are Morse terms of the ions, so atoms need `req2plq_morse` (`exp(+αR)`), not `req2plq`; `morse_alpha` says so. Below `zmin` the energy continues as a straight line, and `weakest_push` tells whether an atom would sink there. `ions` are for drawing. Origin and checks: `notes/designs/2026-12-28_substrate_world.md` §7.
+
 ## Structs
 
 - **`SurfaceFolded`** — main potential: 2D lattice vectors + inverse, harmonic frequencies (`kx`, `ky`, `kz`), z-reference positions (`z0`), coefficient arrays (`coeffs_q`, `coeffs_p`, `coeffs_l`), integer harmonic caches (`kx_int`, `ky_int`, `kx_max`, `ky_max`).
@@ -53,4 +55,5 @@ where `bx`, `by` are Fourier harmonics (cos/sin of integer multiples of lattice 
 ## See also
 
 - `surfmol` — `MolWorld` owns `Option<SurfaceFolded>` and calls `eval_all_clamped` during force evaluation
+- `crates/libs/surfmol/tests/fitted_surface.rs` — fitted NaCl(100) against a direct sum over ions, relaxation, GPU
 - `tests/test_surface.rs` — z-scan and x-scan plots, spot checks for neutral/positive/negative charge states
