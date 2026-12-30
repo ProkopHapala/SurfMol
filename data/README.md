@@ -19,6 +19,7 @@ Molecular input files and forcefield parameter files. **Read-only inputs** — d
 | `mol/` | Molecules in `.mol` / `.mol2` format (benzene, cubane, adamantane, ...). |
 | `xyz/` | Molecules in `.xyz` format. |
 | `surfaces/` | Folded potentials of rigid surfaces (NaCl). |
+| `hbond_pn/` | Hydrogen-bond correction of Paolo Nicolini: fitted parameters, molecules of the fit, reference values. |
 
 ## Usage
 

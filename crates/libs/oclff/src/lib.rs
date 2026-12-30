@@ -31,7 +31,9 @@ pub mod spff;
 pub mod rrsp3;
 pub mod surfff;
 pub mod stiff;
+pub mod pn;
 
+pub use pn::PnOcl;
 pub use stiff::{RelaxOut, StiffOcl};
 pub use assemble::{ClAssembler, ClLibrary, Substitutions};
 pub use pack::{pack_molecules, PackedSystem, build_neighs_from_bonds, make_exclusions_1st_2nd, make_bk_slots_clustered, make_rev_slot_clustered, make_ports_from_neighs};

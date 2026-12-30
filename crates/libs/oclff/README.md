@@ -20,6 +20,7 @@ OpenCL GPU acceleration for all SurfMol forcefields. CPU references in `molff` a
 | **spff** | `src/spff.rs` | `opencl/SPFF.cl` (+common+Forces) | SPAMMM (Rust ref TODO) | **stub** — compile smoke test only |
 | **surfff** | `src/surfff.rs` | `opencl/gridff_*.cl`, `opencl/faf_*.cl` | `surfff::SurfaceFolded` | **infrastructure** — ClAssembler wired, kernels not dispatched |
 | **stiff** | `src/stiff.rs` | `opencl/stiff_relax.cl` | `molff::stiff_relax` | **active** — relaxation of many replicas with large steps, UFF / MMFFsp3 / ports, non-bonded, surface, fixed atoms; CPU↔GPU parity tested. Use through `MolWorld::relax_replicas` (`surfmol`, feature `opencl`). Benchmark `stiff_relax_gpu_bench` |
+| **pn** | `src/pn.rs` | `opencl/EpairSR.cl` + `relax_nonbond_pn.cl`, `relax_epair.cl` | `molff::pn` | **partial** — hydrogen-bond correction for many replicas of one system: `PnOcl::forces` takes positions of atoms and sites, gives forces on both and energy per replica; parity tested. No periodic images; placing sites and moving their forces to atoms is not here |
 | **assemble** | `src/assemble.rs` | (host-side) | SPAMMM `OpenCLBase` | **active** — macro/fragment composition for GridFF/FAF |
 
 ## RAFF/RRsp3 GPU Implementation
@@ -65,6 +66,7 @@ Debug artifacts saved to `debug/raff_ocl_smoke/` and `debug/raff_ocl_xylitol/` (
 |-----------|---------------|
 | `tests/test_uff_cl.rs` | UFF OpenCL bond eval parity vs `molff::uff::Uff` CPU (H₂) |
 | `tests/test_stiff_cl.rs` | `StiffOcl` vs `molff::stiff_relax`: forces, one step, minima, fixed atoms, replica queue (7 tests) |
+| `tests/test_pn_cl.rs` | `PnOcl` vs `molff::pn::PnSystem::eval_particles`: forces and energies of dimers and a water cluster, independence of replicas (5 tests) |
 | `tests/test_spff_cl.rs` | SPFFsp3 OpenCL compile smoke test |
 | `tests/test_assemble_fragments.rs` | ClAssembler parse + inject: 21 functions from gridff_build.cl, 7 macros from gridff_eval.cl, etc. |
 | `tests/test_assemble_nb_generic.rs` | ClAssembler 3-axis NB template: assemble `getNonBond_generic.cl` with NONE/GRIDFF_BSPLINE/FAF surface variants × LJQH × NEIGHS4. 5 tests, all passing. |
