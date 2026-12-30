@@ -22,6 +22,7 @@ pub struct MolWorld {
     pub surface: Option<SurfaceFolded>,
     pub relaxer: Option<crate::relax::Relaxer>, // relaxation with large time steps, see relax.rs
     pub relax_pool: Vec<crate::relax::Relaxer>, // its copies for many replicas, one per CPU thread
+    pub pn: Option<(molff::pn::PnSystem, molff::pn::sites::PnScratch)>, // hydrogen-bond model instead of the pairs of `nonbonded`, made by setup_relax_hbond; its sites are in `relaxer`
     #[cfg(feature = "opencl")] pub relax_gpu: Option<crate::relax::RelaxGpu>, // the same for many replicas
 }
 
@@ -39,7 +40,7 @@ impl MolWorld {
             bonded_mode: BondedFFMode::RigidSp3,
             nonbonded: None,
             surface: None,
-            relaxer: None, relax_pool: Vec::new(),
+            relaxer: None, relax_pool: Vec::new(), pn: None,
             #[cfg(feature = "opencl")] relax_gpu: None,
         }
     }
@@ -55,7 +56,7 @@ impl MolWorld {
             bonded_mode: BondedFFMode::RigidSp3,
             nonbonded: None,
             surface: None,
-            relaxer: None, relax_pool: Vec::new(),
+            relaxer: None, relax_pool: Vec::new(), pn: None,
             #[cfg(feature = "opencl")] relax_gpu: None,
         }
     }
@@ -64,8 +65,9 @@ impl MolWorld {
 
     /// Evaluate all forces, accumulating into dyn_atoms.fapos.
     /// Returns: (eb, ea, ed, ei, enb, es) = (bond, angle, dihedral, inversion, nonbonded, surface)
+    /// With the hydrogen-bond model all bonded terms are in eb.
     pub fn eval_forces(&mut self) -> (f64, f64, f64, f64, f64, f64) {
-        let natoms = self.natoms();
+        let natoms = self.natoms(); if self.pn.is_some() { return self.eval_forces_pn(); }
         let apos = self.dyn_atoms.atoms.apos.as_slice();
         let fapos = self.dyn_atoms.fapos.as_mut_slice();
         let neighs = self.dyn_atoms.atoms.neighs.as_slice();
@@ -97,7 +99,7 @@ impl MolWorld {
     /// Same as `eval_forces` but uses `nb.eval_broad` instead of `nb.eval`.
     /// Must produce identical forces/energy (just fewer iterations).
     pub fn eval_forces_broad(&mut self, bp: &molff::nonbonded::BroadPhase) -> (f64, f64, f64, f64, f64, f64) {
-        let natoms = self.natoms();
+        let natoms = self.natoms(); if self.pn.is_some() { return self.eval_forces_pn(); } // this model has no cutoff
         let apos = self.dyn_atoms.atoms.apos.as_slice();
         let fapos = self.dyn_atoms.fapos.as_mut_slice();
         let neighs = self.dyn_atoms.atoms.neighs.as_slice();
@@ -120,9 +122,16 @@ impl MolWorld {
         (eb, ea, ed, ei, enb, es)
     }
 
+    fn eval_forces_pn(&mut self) -> (f64, f64, f64, f64, f64, f64) {
+        let n = self.natoms(); self.dyn_atoms.fapos.as_mut_slice().fill(numtypes::VEC3D_ZERO); let (eb, e) = self.eval_hbond(); let mut es = 0.0;
+        if let (Some(surf), Some(nb)) = (&self.surface, &self.nonbonded) { let plqs = surf_plqs(surf, nb); es = surf.eval_all_clamped(&self.dyn_atoms.atoms.apos.as_slice()[..n], &plqs[..n], &mut self.dyn_atoms.fapos.as_mut_slice()[..n], 100.0); }
+        (eb, 0.0, 0.0, 0.0, e.total(), es)
+    }
+
     /// Single atom MD step. Returns (v·f, v·v, f·f) for convergence/instability checks.
     #[inline(always)]
     pub fn move_atom_md(&mut self, i: usize, dt: f64, flim: f64, cdamp: f64) -> (f64, f64, f64) {
+        assert!(self.pn.is_none(), "MolWorld::move_atom_md: explicit dynamics with the hydrogen-bond model is not implemented (its sites would not move), use relax or relax_step");
         match self.bonded_mode {
             BondedFFMode::Uff => self.dyn_atoms.move_atom_md(i, dt, flim, cdamp),
             BondedFFMode::RigidSp3 => {

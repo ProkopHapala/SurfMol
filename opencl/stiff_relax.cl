@@ -5,7 +5,9 @@
 // Differences from CPU: (1) contacts are found by a pass over all pairs in tiles instead of lists, because lists differ between lanes and their access would not be coalesced;
 // (2) stiffness is assembled in every evaluation of stiff forces, as the accepted geometry always needs it; (3) single precision: angular functions without cancellation, 3x3 pivots by LDLT,
 // rotation of ports corrected by one Newton step, and near the minimum, where differences of energy are below rounding, the line search uses the derivative along the step.
-// Host defines: MODEL (0 UFF, 1 MMFFsp3, 2 ports) W NAT NN NBLK MAXCOL MAXC SURF, offsets O_* (into ti) and F_* (into tf), numbers N_*, settings of StiffCfg, constants of the pair potential
+// (4) with the hydrogen-bond model (NB=2) stiff and soft part of the pairs are computed in one pass: they need the same distance and exponential, and the soft part is wanted where the last stiff part was.
+// Nodes: NRE atoms, sites of the hydrogen-bond model up to NAT (they have mass, but pairs and surface see only atoms), unit vectors up to NN. Without that model NRE=NAT.
+// Host defines: MODEL (0 UFF, 1 MMFFsp3, 2 ports) NB (0 no pairs, 1 Lennard-Jones, 2 hydrogen-bond model molff::pn) W NRE NAT NN NBLK MAXCOL MAXC SURF, offsets O_* (into ti) and F_* (into tf), numbers N_*, settings of StiffCfg, constants of the pair potential
 
 #define ACC 9.648533212e-3f
 enum { X, V, FS, FH, X0, Y, XT, FT, DX, R, Z, P, PP, AP, NSEC }; // sections of B
@@ -20,6 +22,7 @@ typedef struct {
     int l, na, ncore, err;                 // lane; active contacts, pairs below the core at the last evaluation; error bits
     __global float4* B; __global float* A; __global float4* H; __global float4* CK; __global int* CI; // vectors, blocks, bond vectors (UFF), contacts: direction+stiffness, atoms i|j<<16
     __global const int* ti; __global const float* tf; __global const float4* pt; __global const float* ms;
+    float es; // NB==2: soft energy of pairs at XT, forces are in FS
 } St;
 #define VC(s,i) S->B[((s)*NN+(i))*W+S->l]
 #define AB(k,c) S->A[((k)*9+(c))*W+S->l]
@@ -127,11 +130,11 @@ inline float bonded(St* S){
     float E=0.0f;
     LOOP(t,N_BON){ const int o=O_BON+5*t, i=TI(o,0), j=TI(o,1); const float k=TF(F_BON,2*t); float3 d=VC(XT,j).xyz-VC(XT,i).xyz; const float r2=dot(d,d), ir=1.0f/sqrt(r2), dl=r2*ir-TF(F_BON,2*t+1); d*=ir; E+=0.5f*k*dl*dl; const float3 f=d*(k*dl); ADDF(i,f); ADDF(j,-f); add_gn2(S,o+2,k,d); }
     LOOP(t,N_NOD){
-        const int o=O_NOD+9*t, fo=F_NOD+5*t, i=TI(o,0), m=TI(o,1), ip=TI(o,2); const float c0=TF(fo,0), s0=TF(fo,1), K=TF(fo,2), w=TF(fo,3), ksp=TF(fo,4); const float3 xi=VC(XT,i).xyz; float3 h[4], g[4], u=0.0f, gp=0.0f; float il[4];
+        const int o=O_NOD+9*t, fo=F_NOD+5*t, i=TI(o,0), m=TI(o,1)&255, mp=TI(o,1)>>8, ip=TI(o,2); const float c0=TF(fo,0), s0=TF(fo,1), K=TF(fo,2), w=TF(fo,3), ksp=TF(fo,4); const float3 xi=VC(XT,i).xyz; float3 h[4], g[4], u=0.0f, gp=0.0f; float il[4];
         UNROLL for(int a=0;a<4;a++){ g[a]=0.0f; h[a]=0.0f; il[a]=0.0f; if(a<m){ const float3 d=VC(XT,TI(o,5+a)).xyz-xi; il[a]=1.0f/sqrt(dot(d,d)); h[a]=d*il[a]; } } if(ip>=0) u=VC(XT,ip).xyz;
         int sa=O_SA+6*TI(o,3), ss=O_SS+6*TI(o,4);
         UNROLL for(int a=1;a<4;a++) UNROLL for(int b=0;b<4;b++) if(b<a && a<m){ const float cs=clamp(dot(h[a],h[b]),-1.0f,1.0f), c=sqrt(0.5f+0.5f*cs), s=max(sqrt(0.5f-0.5f*cs),1e-6f); E+=K*(1.0f-c*c0-s*s0); const float q=-0.25f*K*((c0==0.0f? 0.0f : c0/max(c,1e-6f))-s0/s); g[a]+=h[b]*q; g[b]+=h[a]*q; stiff_angle(S,sa,0.25f*K,h[a],il[a],h[b],il[b],cs,1.0f-cs*cs); sa+=6; }
-        if(ksp>0.0f) UNROLL for(int a=0;a<4;a++) if(a<m){ const float hp=dot(h[a],u), d=hp-w, q=2.0f*ksp*d; E+=ksp*d*d; g[a]+=u*q; gp+=h[a]*q; const float3 ga=(u-h[a]*hp)*il[a]; add_gn3(S,ss,2.0f*ksp,ga,-ga,h[a]-u*hp); ss+=6; }
+        if(ksp>0.0f) UNROLL for(int a=0;a<4;a++) if(a<mp){ const float hp=dot(h[a],u), d=hp-w, q=2.0f*ksp*d; E+=ksp*d*d; g[a]+=u*q; gp+=h[a]*q; const float3 ga=(u-h[a]*hp)*il[a]; add_gn3(S,ss,2.0f*ksp,ga,-ga,h[a]-u*hp); ss+=6; }
         if(ip>=0){ const float cv=dot(gp,u), k=max(-cv,0.0f); ADDF(ip,u*cv-gp); add_diag(S,ip,(float3)(k)); add_outer(S,2*TI(O_IPOS,ip),u*(1.0f-k),u); }
         float3 fi=0.0f; UNROLL for(int a=0;a<4;a++) if(a<m){ const float3 q=(g[a]-h[a]*dot(g[a],h[a]))*il[a]; ADDF(TI(o,5+a),-q); fi+=q; } ADDF(i,fi);
     }
@@ -169,8 +172,34 @@ inline float bonded(St* S){
 }
 #endif
 
-#if NB
 #define TILE 8
+#if NB==2
+// Hydrogen-bond model, PairFF::eval_rep_pn + eval_soft_pn: Morse with H2 folded into R0, E0, and point Coulomb. Pairs i<j of atoms as below; wall r<R0 goes to FT and contacts, the rest to FS and S->es.
+inline float pn_pairs(St* S){
+    float E=0.0f, Es=0.0f; int na=0, nc=0;
+    for(int i0=0;i0<NRE;i0+=TILE){ float3 xi[TILE], fi[TILE], gi[TILE]; UNROLL for(int a=0;a<TILE;a++){ fi[a]=0.0f; gi[a]=0.0f; xi[a]= i0+a<NRE ? VC(XT,i0+a).xyz : (float3)(0.0f); } __global const float4* pp=S->pt+i0*NRE;
+        for(int j=i0+1;j<NRE;j++){ const float3 xj=VC(XT,j).xyz; float3 fj=0.0f, gj=0.0f; UNROLL for(int a=0;a<TILE;a++) if(i0+a<j){ const float4 p=pp[j*TILE+a]; if(p.x>0.0f){ const float3 d=xj-xi[a]; const float r2=dot(d,d), ir=native_rsqrt(r2), r=r2*ir;
+            const float w=native_exp(-ALPHA*(r-p.x)), k=2.0f*ALPHA*p.y*w; float u=p.y*w*(w-2.0f), g=-k*(w-1.0f)*ir;
+            if(r<p.x && p.y>0.0f){ const float3 f=d*g; fi[a]+=f; fj-=f; E+=p.y*(w-1.0f)*(w-1.0f); u=-p.y; g=0.0f; if(na<MAXC){ S->CI[na*W+S->l]=(i0+a)|(j<<16); S->CK[na*W+S->l]=(float4)(d*ir,ALPHA*k*(2.0f*w-1.0f)); na++; } else S->err|=ER_CONTACTS; }
+            if(r2<PNCORE*PNCORE){ nc++; u+=p.z*(PNCA+PNCB*r2); g+=2.0f*p.z*PNCB; } else { const float ic= R2DAMP==0.0f ? ir : native_rsqrt(r2+R2DAMP), c=p.z*ic; u+=c; g-=c*ic*ic; }
+            Es+=u; const float3 f=d*g; gi[a]+=f; gj-=f; } } VC(FT,j).xyz+=fj; VC(FS,j).xyz+=gj; }
+        UNROLL for(int a=0;a<TILE;a++) if(i0+a<NRE){ VC(FT,i0+a).xyz+=fi[a]; VC(FS,i0+a).xyz+=gi[a]; } }
+    S->na=na; S->ncore=nc; S->es=Es; return E;
+}
+// Site-atom pairs at X into FS, laws.rs:sr3: h S(r/cut)/cosh(r/R_epair). Tile of 8 sites in registers against the N_POL atoms that see sites at all; tf[F_SRH + tile*N_POL*8 + k*8 + a] = h, 0: no such pair.
+inline float pn_sites(St* S){
+    float E=0.0f;
+#if N_POL>0
+    for(int s0=0;s0<NAT-NRE;s0+=TILE){ float3 xs[TILE], fs[TILE]; float ik[TILE]; UNROLL for(int a=0;a<TILE;a++){ fs[a]=0.0f; const int in=s0+a<NAT-NRE; xs[a]= in ? VC(X,NRE+s0+a).xyz : (float3)(0.0f); ik[a]= in ? TF(F_SRI,s0+a) : 0.0f; } __global const float* ph=S->tf+F_SRH+s0*N_POL;
+        LOOP(k,N_POL){ const int i=TI(O_POL,k); const float3 xi=VC(X,i).xyz; const float4 ha=vload4(2*k,ph), hb=vload4(2*k+1,ph); const float h[TILE]={ha.x,ha.y,ha.z,ha.w,hb.x,hb.y,hb.z,hb.w}; float3 fi=0.0f;
+            UNROLL for(int a=0;a<TILE;a++) if(h[a]!=0.0f){ const float3 d=xs[a]-xi; const float r2=dot(d,d)+1e-12f; if(r2<SRCUT*SRCUT){ const float ir=native_rsqrt(r2), r=r2*ir, x=r*(1.0f/SRCUT), y=1.0f-x, e=native_exp(-r*ik[a]), e2=e*e, q=1.0f/(1.0f+e2), hp=2.0f*h[a]*e*q, s=y*y*(1.0f+2.0f*x);
+                E+=hp*s; const float3 f=d*(hp*ir*(-6.0f*x*y*(1.0f/SRCUT)-s*(1.0f-e2)*q*ik[a])); fi+=f; fs[a]-=f; } }
+            VC(FS,i).xyz+=fi; }
+        UNROLL for(int a=0;a<TILE;a++) if(s0+a<NAT-NRE) VC(FS,NRE+s0+a).xyz+=fs[a]; }
+#endif
+    return E;
+}
+#elif NB
 // all pairs i<j: tile of 8 atoms i in registers, j from memory; pt[tile*NAT*8 + j*8 + a] = R0, E0, charges (R0=0: excluded)
 #define PAIRS_BEGIN(sx) for(int i0=0;i0<NAT;i0+=TILE){ float3 xi[TILE], fi[TILE]; UNROLL for(int a=0;a<TILE;a++){ fi[a]=0.0f; xi[a]= i0+a<NAT ? VC(sx,i0+a).xyz : (float3)(0.0f); } __global const float4* pp=S->pt+i0*NAT; \
     for(int j=i0+1;j<NAT;j++){ const float3 xj=VC(sx,j).xyz; float3 fj=0.0f; UNROLL for(int a=0;a<TILE;a++) if(i0+a<j){ const float4 p=pp[j*TILE+a]; if(p.x>0.0f){ const float3 d=xj-xi[a]; const float r2=dot(d,d);
@@ -207,7 +236,7 @@ inline float soft_pairs(St* S){ // PairFF::eval_soft at X
 // surfff SurfaceFolded::eval_atom_zz; coefficients of the basis are precomputed for each atom
 inline float surface(St* S){
     float E=0.0f;
-    LOOP(i,NAT){ const float3 x=VC(XT,i).xyz; const float u=TF(F_LAT,0)*x.x+TF(F_LAT,1)*x.y, v=TF(F_LAT,2)*x.x+TF(F_LAT,3)*x.y; float eu=0.0f, ev=0.0f, ez=0.0f, ezz=0.0f; int c=F_SC+i*SNX*SNY*SNZ;
+    LOOP(i,NRE){ const float3 x=VC(XT,i).xyz; const float u=TF(F_LAT,0)*x.x+TF(F_LAT,1)*x.y, v=TF(F_LAT,2)*x.x+TF(F_LAT,3)*x.y; float eu=0.0f, ev=0.0f, ez=0.0f, ezz=0.0f; int c=F_SC+i*SNX*SNY*SNZ;
         const float zc=max(x.z,SURF_ZMIN); // below it a straight line in z: b = 1-kz*(z-zc), otherwise b = 1
         LOOP(iz,SNZ){ const float kz=TF(F_KZ,2*iz), bz=exp(-kz*(zc-TF(F_KZ,2*iz+1))), b=1.0f-kz*(x.z-zc); float s=0.0f; LOOP(iy,SNY){ const float ky=TF(F_KY,iy), py=6.2831853f*ky*(v-floor(v)), by=cos(py), dy=-6.2831853f*ky*sin(py);
             LOOP(ix,SNX){ const float kx=TF(F_KX,ix), px=6.2831853f*kx*(u-floor(u)), bx=cos(px), q=S->tf[c++]*bz; s+=q*bx*by; eu-=q*b*6.2831853f*kx*sin(px)*by; ev+=q*b*bx*dy; } } E+=s*b; ez-=kz*s; ezz+=kz*kz*s; }
@@ -219,7 +248,9 @@ inline float surface(St* S){
 inline float eval(St* S){
     LOOP(i,NN) VC(FT,i)=0.0f; for(int k=0;k<9*NBLK;k++) S->A[k*W+S->l]=0.0f;
     float E=bonded(S);
-#if NB
+#if NB==2
+    LOOP(i,NN) VC(FS,i)=0.0f; E+=pn_pairs(S);
+#elif NB
     E+=contacts(S);
 #endif
 #if SURF
@@ -229,8 +260,12 @@ inline float eval(St* S){
 }
 inline void trial(St* S, float s){ LOOP(i,NN){ const float3 u=VC(X,i).xyz+VC(DX,i).xyz*s; VC(XT,i).xyz= i<NAT ? u : normalize(u); } }
 inline float eval_soft(St* S){ // at X, which is where the last evaluation of stiff forces was
+#if NB==2
+    float E=S->es+pn_sites(S); // atom-atom part is already in FS
+#else
     LOOP(i,NN) VC(FS,i)=0.0f; float E=0.0f;
-#if NB
+#endif
+#if NB==1
     E+=soft_pairs(S);
 #endif
 #if MODEL==0
@@ -245,7 +280,9 @@ __attribute__((reqd_work_group_size(W,1,1)))
 __kernel void parts(int what, float n,__global float4* B, __global float* A, __global float4* H, __global float4* CK, __global int* CI, __global const int* ti, __global const float* tf, __global const float4* pt, __global const float* ms, __global float4* sc, __global int4* si, __local float* C){
     const int g=get_group_id(0), id=get_global_id(0); St S_={ get_local_id(0), 0, 0, 0, B+(size_t)g*NSEC*NN*W, A+(size_t)g*9*NBLK*W, H+(size_t)g*4*NAT*W, CK+(size_t)g*MAXC*W, CI+(size_t)g*MAXC*W, ti, tf, pt, ms }; St* S=&S_; float e=0.0f;
     LOOP(r,n){ if(what==0) e+=bonded(S); else if(what==1){ LOOP(i,NN) add_diag(S,i,(float3)(1e5f)); factor(S,C); } else if(what==2) e+=solve(S);
-#if NB
+#if NB==2
+        else if(what==3) e+=pn_pairs(S)+S->es; else if(what==4) e+=pn_sites(S);
+#elif NB
         else if(what==3) e+=contacts(S); else if(what==4) e+=soft_pairs(S);
 #endif
         else for(int k=0;k<9*NBLK;k++) S->A[k*W+S->l]=0.0f; }

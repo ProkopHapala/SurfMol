@@ -12,9 +12,13 @@ Standalone CLI binaries for testing the RRsp3 OpenCL harness end-to-end. Each bi
 
 ## Binaries
 
+### `pn_site_bench.rs` — cost of sites of the hydrogen-bond correction
+
+`pn_site_bench`: time of each kernel alone (place sites, atom-atom, site-atom, forces of sites to atoms) for xylitol, guanine-cytosine and 12 waters, 64 to 16384 replicas. Table on stdout and `debug/pn_site_bench/formula_sites.tsv`. At most 180 MB on the device.
+
 ### `stiff_relax_gpu_bench.rs` — throughput of relaxation of many replicas
 
-`stiff_relax_gpu_bench systems | threads | scan | parts | param <system>`: GPU vs one CPU thread; CPU with 1-16 threads; number of lanes; parts of the kernel; inner steps and CG tolerance. Tab-separated table on stdout, each mode takes about a minute or less. Results: `debug/stiff_relax_gpu/`.
+`stiff_relax_gpu_bench hbond`: Lennard-Jones against the hydrogen-bond model with sites on springs, xylitol, G-C and 3 stacked G-C, UFF and MMFFsp3, 1024 to 16384 replicas, parts of the kernel, CPU threads; repeats interleaved. `stiff_relax_gpu_bench systems | threads | scan | parts | param <system>`: GPU vs one CPU thread; CPU with 1-16 threads; number of lanes; parts of the kernel; inner steps and CG tolerance. Tab-separated table on stdout, each mode takes about a minute or less. Results: `debug/stiff_relax_gpu/`.
 
 ---
 

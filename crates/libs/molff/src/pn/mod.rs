@@ -12,6 +12,8 @@ use numtypes::Vec3d;
 pub mod laws;
 pub mod params;
 pub mod sites;
+pub mod springs; // sites as particles: bonded terms that hold them, for UFF; those of MMFFsp3 are in mmffsp3.rs
+pub mod bench;   // systems for tests and the benchmark
 pub use params::{PnConfig, PnParams, PnType};
 
 pub const EXCL_MAX: usize = 16; // excluded partners per particle, as in the kernels

@@ -18,6 +18,17 @@ Integration tests for the `oclff` crate. Run with `cargo test -p oclff`.
 
 ---
 
+### `test_stiff_pn_cl.rs` — hydrogen-bond model with sites on springs in relaxation
+
+`StiffOcl` vs the CPU solver with `PairFF::new_pn`, 6 systems × UFF, MMFFsp3: forces and one step, then 80 replicas to the minimum, limits as in `test_stiff_cl.rs`.
+
+### `test_pn_cl.rs` — hydrogen-bond correction
+
+`sites_on_gpu`: `PnOcl::forces_atoms` (sites placed and their forces given back by `opencl/pn_sites.cl`) vs `PnSystem::eval`, four dimers that cover every kind of site.
+`PnOcl` (f32) vs `molff::pn::PnSystem::eval_particles` (f64) at the same positions, rounded to f32. Water dimer, formic acid–water, pyridine–water (an H-bond and 9 random orientations, closest atoms 1.5–40 Å) and 12 waters (more than one workgroup of atoms and of sites). Prints energy by terms, worst deviation of atoms and of sites, and the worst particle with both forces. Tolerance 1e-5 eV/Å and 1e-5 eV: above the rounding expected in f32, 100× below forces that matter in relaxation. `replicas_independent`: a replica gives the same bits alone and in a batch; distant molecules have the energy of isolated ones; a system without sites works. Data: `data/hbond_pn/`. Needs an NVIDIA GPU.
+
+---
+
 ### `test_uff_cl.rs` — UFF OpenCL bond parity
 
 **What it tests:** `UffOcl::eval_bonds` (GPU) vs `molff::uff::Uff::eval_atom_bonds` (CPU) for a simple H₂ molecule.

@@ -16,15 +16,17 @@ use numtypes::{Mat3d, Vec3d, VEC3D_ZERO};
 pub const ACC: f64 = 9.648533212e-3; // (eV/Å)/amu in Å/fs²
 const COULOMB_CONST: f64 = 14.3996448915; // eV Å / e²
 
-/// Bonded forcefield split to stiff and soft terms. Nodes: atoms first, then optional unit vectors (pi orbitals) solved together with them.
+/// Bonded forcefield split to stiff and soft terms. Nodes: atoms first, then optional sites (`nsites`), then optional unit vectors (pi orbitals), all solved together.
 pub trait StiffFF: Send {
     /// Copy for another thread.
     fn boxed_clone(&self) -> Box<dyn StiffFF> { panic!("StiffFF::boxed_clone: this forcefield cannot be copied") }
     fn natoms(&self) -> usize;
-    fn nnodes(&self) -> usize { self.natoms() }
+    /// Particles right after the atoms that have mass and move, but belong to the forcefield and not to the caller: sites of lone pairs and donor H (`pn`), held by springs.
+    fn nsites(&self) -> usize { 0 }
+    fn nnodes(&self) -> usize { self.natoms() + self.nsites() }
     /// All pairs of nodes that get an off-diagonal block.
     fn pairs(&self) -> Vec<(u32, u32)>;
-    /// Starting values of the unit vectors `u` for atoms at `x`.
+    /// Starting values of all nodes after the atoms (sites, then unit vectors) for atoms at `x`.
     fn init_units(&self, _x: &[Vec3d], u: &mut [Vec3d]) { assert!(u.is_empty(), "StiffFF::init_units: this forcefield has {} unit vectors but does not say how they start", u.len()); }
     /// Look up the storage of all blocks, once.
     fn bind(&mut self, c: &BlockChol);
@@ -59,7 +61,7 @@ impl Clone for Box<dyn SiteFF> { fn clone(&self) -> Self { (**self).boxed_clone(
 /// Bonded forcefield chosen at run time.
 impl StiffFF for Box<dyn StiffFF> {
     fn boxed_clone(&self) -> Box<dyn StiffFF> { (**self).boxed_clone() }
-    fn natoms(&self) -> usize { (**self).natoms() } fn nnodes(&self) -> usize { (**self).nnodes() } fn pairs(&self) -> Vec<(u32, u32)> { (**self).pairs() } fn init_units(&self, x: &[Vec3d], u: &mut [Vec3d]) { (**self).init_units(x, u) } fn bind(&mut self, c: &BlockChol) { (**self).bind(c) }
+    fn natoms(&self) -> usize { (**self).natoms() } fn nsites(&self) -> usize { (**self).nsites() } fn nnodes(&self) -> usize { (**self).nnodes() } fn pairs(&self) -> Vec<(u32, u32)> { (**self).pairs() } fn init_units(&self, x: &[Vec3d], u: &mut [Vec3d]) { (**self).init_units(x, u) } fn bind(&mut self, c: &BlockChol) { (**self).bind(c) }
     fn eval_stiff(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 { (**self).eval_stiff(x, f) } fn add_stiffness(&mut self, c: &mut BlockChol) { (**self).add_stiffness(c) } fn eval_soft(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 { (**self).eval_soft(x, f) } fn tables(&self) -> Tables { (**self).tables() }
 }
 
@@ -86,21 +88,64 @@ pub enum Iter { Cg, Momentum { n: usize, w: f64, b: f64 }, Cheb { n: usize, lo: 
 pub struct PairFF {
     pub n: usize, pub contact: Contact, pub rcut: f64, pub skin: f64, pub core: f64,
     r2damp: f64, reqs: Vec<[f64; 4]>, excl: Vec<Vec<u32>>, list: Vec<Pair>, xl: Vec<Vec3d>, hits: Vec<Hit>, uc: [f64; 3], pub n_build: usize,
-    pub n_core: usize, // pairs below core·R0 at the last evaluation: there the potential differs from LJ
+    pub n_core: usize, // pairs below core·R0 at the last evaluation: there the potential differs from LJ. With `pn`: pairs below PN_CORE
+    pn: Option<PnPairs>, // Some: the hydrogen-bond model `crate::pn` instead of LJ
 }
 const K_SPRING: f64 = 3040.0; // LJ curvature at 0.8 R0, in E0/R0²
 
+/// Point Coulomb of the model `pn` is replaced below this distance [Å] by a parabola in r with the same value and slope (inside of a charged sphere). The Morse wall is finite at r=0, so there an attraction 1/r would win:
+/// two overlapping atoms of opposite charge would fall into each other. Pairs that are not excluded never come this close in a molecule; a result with such a pair is reported by `n_core`, as the core of LJ.
+pub const PN_CORE: f64 = 0.5;
+/// Site-atom pair: amplitude h [eV], R_epair [Å].
+#[derive(Copy, Clone, Debug)] pub struct SrPair { pub i: u32, pub j: u32, pub h: f64, pub r0: f64 } // i: atom, j: site
+#[derive(Clone, Debug)] struct PnPairs { nreal: usize, alpha: f64, cut: f64, all: Vec<SrPair>, sr: Vec<SrPair> } // all: every pair with h != 0; sr: those near enough at the last rebuild
+
 impl PairFF {
+    /// Hydrogen-bond model `crate::pn` over atoms and sites of `s`: the same energy as `PnSystem::eval_particles`. H2 multiplies the attractive branch of Morse by t = 1 - min(Hi Hj, 0): e u (u - 2t) = e t² w (w - 2), w = u/t,
+    /// so it is again a Morse function with R0' = R0 - ln(t)/alpha, E0' = e t² (as the H-bond factor of LJ). Its wall r < R0' is stiff, all of it: finite and convex down to r=0, so no core is needed; Coulomb and the site-atom term are soft.
+    pub fn new_pn(s: &crate::pn::PnSystem, rcut: f64) -> Self {
+        let (n, c) = (s.reqs.len(), &s.cfg); let excl: Vec<Vec<u32>> = s.excl.chunks_exact(crate::pn::EXCL_MAX).map(|r| r.iter().take_while(|&&j| j >= 0).map(|&j| j as u32).collect()).collect();
+        let mut all = Vec::new(); for j in s.nreal..n { for i in 0..s.nreal { let h = c.s_epairs * s.sr[j][1] * s.sr[i][2]; if h != 0.0 && !excl[j].contains(&(i as u32)) { all.push(SrPair { i: i as u32, j: j as u32, h, r0: s.sr[j][0] }); } } }
+        assert!(rcut > c.sr_cut, "PairFF::new_pn: rcut={rcut} is not longer than the cutoff {} of the site-atom term", c.sr_cut);
+        let mut p = Self { n, contact: Contact::Full, rcut, skin: 1.5, core: 0.0, r2damp: c.rdamp * c.rdamp, reqs: s.reqs.clone(), excl, list: Vec::new(), xl: vec![VEC3D_ZERO; n], hits: Vec::new(), uc: [0.0; 3], n_build: 0, n_core: 0, pn: Some(PnPairs { nreal: s.nreal, alpha: c.alpha, cut: c.sr_cut, sr: Vec::with_capacity(all.len()), all }) };
+        p.reserve(); p
+    }
+    pub fn is_pn(&self) -> bool { self.pn.is_some() }
+    /// Site-atom pairs, exponent of Morse, cutoff of the site-atom term, if this is the model `pn`.
+    pub fn pn(&self) -> Option<(&[SrPair], f64, f64)> { self.pn.as_ref().map(|p| (&p.all[..], p.alpha, p.cut)) }
+    /// Coulomb below PN_CORE: E = q (a + b r²).
+    pub fn pn_core(&self) -> [f64; 2] { let i2 = 1.0 / (PN_CORE * PN_CORE + self.r2damp); let i = i2.sqrt(); [i + 0.5 * PN_CORE * PN_CORE * i * i2, -0.5 * i * i2] }
+    fn eval_soft_pn(&mut self, x: &[Vec3d], f: &mut [Vec3d], dmax: f64) -> f64 {
+        let [ca, cb] = self.pn_core(); let pn = self.pn.as_ref().unwrap(); assert!(self.contact != Contact::Spring, "PairFF: Contact::Spring is only for Lennard-Jones");
+        let (rc, rs, al, full) = (self.rcut, 0.8 * self.rcut, pn.alpha, self.contact == Contact::Full); let (mut e, mut nc) = (0.0, 0);
+        for p in &self.list {
+            let (i, j) = (p.i as usize, p.j as usize); let d = x[j] - x[i]; let r2 = d.norm2(); if r2 > rc * rc { continue; } let r = r2.sqrt();
+            if full && r < p.r0 + 2.0 * dmax && p.e0 > 0.0 { self.hits.push(Hit { i: p.i, j: p.j, r0: p.r0, e0: p.e0, n: VEC3D_ZERO, k: 0.0 }); }
+            let (mut u, mut g) = if full && r < p.r0 { (-p.e0, 0.0) } else { let w = (-al * (r - p.r0)).exp(); (p.e0 * w * (w - 2.0), -2.0 * al * p.e0 * w * (w - 1.0) / r) }; // g = (dU/dr)/r
+            if r < PN_CORE { nc += 1; u += p.qq * (ca + cb * r2); g += 2.0 * p.qq * cb; } else { let i2 = 1.0 / (r2 + self.r2damp); let c = p.qq * i2.sqrt(); u += c; g -= c * i2; }
+            if r > rs { let t = (r - rs) / (rc - rs); let sw = 1.0 - t * t * t * (10.0 - t * (15.0 - 6.0 * t)); g = g * sw - u * 30.0 * t * t * (1.0 - t) * (1.0 - t) / ((rc - rs) * r); u *= sw; }
+            e += u; let fi = d * g; f[i].add(fi); f[j].sub(fi);
+        }
+        for p in &pn.sr { let (i, j) = (p.i as usize, p.j as usize); let (u, fi) = crate::pn::laws::sr3(x[j] - x[i], p.h, p.r0, pn.cut); e += u; f[i].add(fi); f[j].sub(fi); }
+        self.n_core = nc; e
+    }
+    fn eval_rep_pn(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 {
+        let al = self.pn.as_ref().unwrap().alpha; let mut e = 0.0;
+        for h in self.hits.iter_mut() { let (i, j) = (h.i as usize, h.j as usize); let d = x[j] - x[i]; let r2 = d.norm2(); if r2 >= h.r0 * h.r0 { h.k = 0.0; continue; }
+            let r = r2.sqrt(); assert!(r > 1e-6, "PairFF::eval_rep: atoms {i} and {j} coincide (r={r:.1e} Å), direction of repulsion undefined"); let w = (-al * (r - h.r0)).exp();
+            h.n = d * (1.0 / r); h.k = 2.0 * al * al * h.e0 * w * (2.0 * w - 1.0); e += h.e0 * (w - 1.0) * (w - 1.0); let fi = h.n * (-2.0 * al * h.e0 * w * (w - 1.0)); f[i].add(fi); f[j].sub(fi); }
+        e
+    }
     /// `rcut` = infinity: all pairs, listed once. Finite: potential switched off smoothly between 0.8 rcut and rcut.
     pub fn new(nb: &NonBondedFF, rcut: f64) -> Self {
         assert!(!nb.b_pbc, "PairFF::new: periodic images are not implemented"); let n = nb.natoms; let w = nb.excl.len() / n.max(1);
         let excl = (0..n).map(|i| nb.excl.as_slice()[i * w..(i + 1) * w].iter().take_while(|&&j| j >= 0).map(|&j| j as u32).collect()).collect();
-        let mut s = Self { n, contact: Contact::Full, rcut, skin: 1.5, core: 0.6, r2damp: nb.rdamp * nb.rdamp, reqs: nb.reqs.as_slice().to_vec(), excl, list: Vec::new(), xl: vec![VEC3D_ZERO; n], hits: Vec::new(), uc: [0.0; 3], n_build: 0, n_core: 0 };
+        let mut s = Self { n, contact: Contact::Full, rcut, skin: 1.5, core: 0.6, r2damp: nb.rdamp * nb.rdamp, reqs: nb.reqs.as_slice().to_vec(), excl, list: Vec::new(), xl: vec![VEC3D_ZERO; n], hits: Vec::new(), uc: [0.0; 3], n_build: 0, n_core: 0, pn: None };
         s.set_core(0.6); s.reserve(); s
     }
     /// Memory for lists, so steps do not allocate; also after `clone`, which copies only what is used.
     pub fn reserve(&mut self) { let n = self.n; let (a, b) = (self.list.len(), self.hits.len()); self.list.reserve((if self.rcut.is_finite() { 200 * n } else { n * n / 2 }).saturating_sub(a)); self.hits.reserve((60 * n).saturating_sub(b)); }
-    pub fn set_core(&mut self, core: f64) { assert!(core > 0.3 && core < 0.95, "PairFF::set_core: core={core} outside (0.3,0.95)"); self.core = core; let u6 = core.powi(-6); self.uc = [u6*u6 - 2.0*u6 + 1.0, -12.0 * (u6*u6 - u6) / core, (156.0*u6*u6 - 84.0*u6) / (core*core)]; }
+    pub fn set_core(&mut self, core: f64) { assert!(self.pn.is_none(), "PairFF::set_core: the model pn has no core of the wall"); assert!(core > 0.3 && core < 0.95, "PairFF::set_core: core={core} outside (0.3,0.95)"); self.core = core; let u6 = core.powi(-6); self.uc = [u6*u6 - 2.0*u6 + 1.0, -12.0 * (u6*u6 - u6) / core, (156.0*u6*u6 - 84.0*u6) / (core*core)]; }
     /// Repulsive part in units of E0, as a function of s=r/R0<1: value (zero at s=1), first and second derivative.
     #[inline(always)] fn rep(&self, s: f64) -> (f64, f64, f64) {
         if s < self.core { let d = s - self.core; let [u, g, k] = self.uc; (u + d * (g + 0.5 * k * d), g + k * d, k) }
@@ -108,11 +153,14 @@ impl PairFF {
     }
     fn rebuild(&mut self, x: &[Vec3d]) {
         self.list.clear(); self.xl.copy_from_slice(&x[..self.n]); self.n_build += 1; let r2 = (self.rcut + self.skin).powi(2);
-        for i in 0..self.n { let xi = x[i]; for j in i + 1..self.n { if (x[j] - xi).norm2() > r2 { continue; } if let Some([r0, e0, qq]) = self.pair(i, j) { self.list.push(Pair { i: i as u32, j: j as u32, r0, e0, qq }); } } }
+        let n = match &mut self.pn { None => self.n, Some(p) => { let r2 = if self.rcut.is_finite() { (p.cut + self.skin).powi(2) } else { f64::INFINITY }; p.sr.clear(); let PnPairs { all, sr, .. } = p; sr.extend(all.iter().filter(|q| (x[q.j as usize] - x[q.i as usize]).norm2() < r2)); p.nreal } };
+        for i in 0..n { let xi = x[i]; for j in i + 1..n { if (x[j] - xi).norm2() > r2 { continue; } if let Some([r0, e0, qq]) = self.pair(i, j) { self.list.push(Pair { i: i as u32, j: j as u32, r0, e0, qq }); } } }
     }
     /// R0, E0 and charge product [eV Å] of a pair, None if excluded.
     #[inline] pub fn pair(&self, i: usize, j: usize) -> Option<[f64; 3]> {
-        if self.excl[i].contains(&(j as u32)) { return None; } let (a, b) = (self.reqs[i], self.reqs[j]); let hb = 1.0 + (a[3] * b[3]).min(0.0); // H-bond term of NonBondedFF scales r⁻¹²: the same as another R0, E0
+        if self.excl[i].contains(&(j as u32)) { return None; } let (a, b) = (self.reqs[i], self.reqs[j]);
+        if let Some(p) = &self.pn { assert!(i < p.nreal && j < p.nreal, "PairFF::pair: {i},{j} of {} atoms, sites have no such pairs", p.nreal); let t = 1.0 - (a[3] * b[3]).min(0.0); return Some([a[0] + b[0] - t.ln() / p.alpha, a[1] * b[1] * t * t, COULOMB_CONST * a[2] * b[2]]); }
+        let hb = 1.0 + (a[3] * b[3]).min(0.0); // H-bond term of NonBondedFF scales r⁻¹²: the same as another R0, E0
         assert!(hb > 0.0, "PairFF: H-bond factor {hb} <= 0 of atoms {i},{j} (Hb {} {}) removes repulsion", a[3], b[3]); Some([(a[0] + b[0]) * hb.powf(1.0 / 6.0), a[1] * b[1] / hb, COULOMB_CONST * a[2] * b[2]])
     }
     /// Constants of the potential: core, its three coefficients, damping of Coulomb squared.
@@ -120,7 +168,7 @@ impl PairFF {
     /// Soft part: adds forces, returns energy. In the same pass collects pairs that can collide before the next call, if no atom moves more than `dmax`.
     pub fn eval_soft(&mut self, x: &[Vec3d], f: &mut [Vec3d], dmax: f64) -> f64 {
         if self.n_build == 0 || (self.rcut.is_finite() && { let m2 = (0.5 * self.skin).powi(2); x.iter().zip(&self.xl).any(|(a, b)| (*a - *b).norm2() > m2) }) { self.rebuild(x); }
-        self.hits.clear(); self.n_core = 0; let (rc, rs) = (self.rcut, 0.8 * self.rcut); let mut e = 0.0;
+        self.hits.clear(); self.n_core = 0; if self.pn.is_some() { return self.eval_soft_pn(x, f, dmax); } let (rc, rs) = (self.rcut, 0.8 * self.rcut); let mut e = 0.0;
         for p in &self.list {
             let (i, j) = (p.i as usize, p.j as usize); let d = x[j] - x[i]; let r2 = d.norm2(); if r2 > rc * rc { continue; }
             let rh = p.r0 + 2.0 * dmax; if r2 < rh * rh && self.contact != Contact::Explicit && p.e0 > 0.0 { self.hits.push(Hit { i: p.i, j: p.j, r0: p.r0, e0: p.e0, n: VEC3D_ZERO, k: 0.0 }); }
@@ -136,7 +184,7 @@ impl PairFF {
     }
     /// Stiff part on the collected pairs; adds forces, stores direction and stiffness of each contact for `mul_stiffness`.
     pub fn eval_rep(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 {
-        let mut hits = std::mem::take(&mut self.hits); let mut e = 0.0;
+        if self.pn.is_some() { return self.eval_rep_pn(x, f); } let mut hits = std::mem::take(&mut self.hits); let mut e = 0.0;
         for h in hits.iter_mut() { let (i, j) = (h.i as usize, h.j as usize); let d = x[j] - x[i]; let r2 = d.norm2(); if r2 >= h.r0 * h.r0 { h.k = 0.0; continue; }
             let r = r2.sqrt(); assert!(r > 1e-6, "PairFF::eval_rep: atoms {i} and {j} coincide (r={r:.1e} Å), direction of repulsion undefined"); let s = r / h.r0;
             let (u, g, k) = if self.contact == Contact::Spring { (0.5 * K_SPRING * (1.0 - s) * (1.0 - s), -K_SPRING * (1.0 - s), K_SPRING) } else { self.rep(s) };
@@ -183,12 +231,12 @@ pub struct StiffRelax<B: StiffFF> {
 #[inline(always)] fn dot(a: &[Vec3d], b: &[Vec3d]) -> f64 { a.iter().zip(b).map(|(a, b)| a.dot(*b)).sum() }
 
 impl<B: StiffFF> StiffRelax<B> {
-    /// `x`: atoms, then unit vectors. `mass` [amu] of atoms; equal masses are best for relaxation.
+    /// `x`: atoms, sites, unit vectors. `mass` [amu] of atoms and sites; equal masses are best for relaxation.
     pub fn new(mut ff: B, nb: Option<PairFF>, x: &[Vec3d], mass: &[f64], cfg: StiffCfg) -> Self {
-        let (n, m) = (ff.nnodes(), ff.natoms()); assert!(x.len() == n && mass.len() == m, "StiffRelax::new: {} positions for {n} nodes, {} masses for {m} atoms", x.len(), mass.len()); assert!(mass.iter().all(|&m| m > 0.0), "StiffRelax::new: masses must be positive");
+        let (n, na) = (ff.nnodes(), ff.natoms()); let m = na + ff.nsites(); assert!(x.len() == n && mass.len() == m, "StiffRelax::new: {} positions for {n} nodes, {} masses for {m} atoms", x.len(), mass.len()); assert!(mass.iter().all(|&m| m > 0.0), "StiffRelax::new: masses must be positive");
         if let Some(p) = &nb { assert_eq!(p.n, m, "StiffRelax::new: pair forcefield has {} atoms, bonded {m}", p.n); }
         let chol = BlockChol::new(n, &ff.pairs()); ff.bind(&chol); let z = || vec![VEC3D_ZERO; n];
-        Self { h: cfg.h, ff, nb, site: None, fixed: vec![false; m], mass0: mass.to_vec(), kz: vec![0.0; m], cfg, chol, mass: mass.to_vec(), count: Counts::default(), x: x.to_vec(), v: z(), fs: z(), fh: z(), e_soft: 0.0, e_stiff: 0.0, ready: false, x0: z(), y: z(), xt: z(), ft: z(), dx: z(), r: z(), z: z(), p: z(), pp: z(), ap: z(), g: z(), dinv: vec![Mat3d::default(); n] }
+        Self { h: cfg.h, ff, nb, site: None, fixed: vec![false; m], mass0: mass.to_vec(), kz: vec![0.0; na], cfg, chol, mass: mass.to_vec(), count: Counts::default(), x: x.to_vec(), v: z(), fs: z(), fh: z(), e_soft: 0.0, e_stiff: 0.0, ready: false, x0: z(), y: z(), xt: z(), ft: z(), dx: z(), r: z(), z: z(), p: z(), pp: z(), ap: z(), g: z(), dinv: vec![Mat3d::default(); n] }
     }
     /// New geometry; keeps all memory.
     pub fn set_positions(&mut self, x: &[Vec3d]) { self.x.copy_from_slice(x); self.v.fill(VEC3D_ZERO); self.ready = false; self.h = self.cfg.h; }
@@ -198,8 +246,8 @@ impl<B: StiffFF> StiffRelax<B> {
     pub fn eval_bonded(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 {
         let m = self.ff.natoms(); self.xt.copy_from_slice(&self.x); self.xt[..m].copy_from_slice(x); self.ft.fill(VEC3D_ZERO); let mut e = self.ff.eval_stiff(&self.xt, &mut self.ft); e += self.ff.eval_soft(&self.xt, &mut self.ft); for i in 0..m { f[i].add(self.ft[i]); } self.ready = false; e
     }
-    /// Atoms that keep their positions: they get a huge mass, so bonds to them still act exactly. Their forces do not count for convergence.
-    pub fn set_fixed(&mut self, fixed: &[bool]) { assert_eq!(fixed.len(), self.fixed.len(), "StiffRelax::set_fixed"); if self.fixed == fixed { return; } self.fixed.copy_from_slice(fixed); for i in 0..fixed.len() { self.mass[i] = if fixed[i] { 1e12 } else { self.mass0[i] }; } self.v.fill(VEC3D_ZERO); }
+    /// Atoms that keep their positions: they get a huge mass, so bonds to them still act exactly. Their forces do not count for convergence. Sites always move.
+    pub fn set_fixed(&mut self, fixed: &[bool]) { let na = self.ff.natoms(); assert_eq!(fixed.len(), na, "StiffRelax::set_fixed"); if &self.fixed[..na] == fixed { return; } self.fixed[..na].copy_from_slice(fixed); for i in 0..fixed.len() { self.mass[i] = if fixed[i] { 1e12 } else { self.mass0[i] }; } self.v.fill(VEC3D_ZERO); }
     pub fn energy(&self) -> f64 { self.e_soft + self.e_stiff }
     pub fn dt(&self) -> f64 { self.h }
     fn eval_site(site: &mut Option<Box<dyn SiteFF>>, kz: &mut [f64], x: &[Vec3d], f: &mut [Vec3d]) -> f64 { let mut e = 0.0; if let Some(s) = site { for i in 0..kz.len() { let (ei, fi, k) = s.eval(i, x[i]); e += ei; f[i].add(fi); kz[i] = k.max(0.0); } } e }
@@ -246,7 +294,7 @@ impl<B: StiffFF> StiffRelax<B> {
     pub fn evaluate(&mut self, ext: &mut impl FnMut(&[Vec3d], &mut [Vec3d]) -> f64) { if self.ready { return; } self.fh.fill(VEC3D_ZERO); self.e_stiff = self.ff.eval_stiff(&self.x, &mut self.fh); self.e_stiff += Self::eval_site(&mut self.site, &mut self.kz, &self.x, &mut self.fh); self.eval_soft(ext); self.ready = true; }
     /// One outer step. `ext`: additional soft forces on atoms (surface, tip): adds forces, returns energy.
     pub fn step(&mut self, ext: &mut impl FnMut(&[Vec3d], &mut [Vec3d]) -> f64) -> Status {
-        let (n, m) = (self.x.len(), self.ff.natoms());
+        let (n, m, na) = (self.x.len(), self.ff.natoms() + self.ff.nsites(), self.ff.natoms()); // m: nodes with mass
         self.evaluate(ext);
         let h = self.h; self.x0.copy_from_slice(&self.x); for i in 0..m { self.y[i] = self.x[i] + self.v[i] * h + self.fs[i] * (h * h * ACC / self.mass[i]); }
         let c = |m: f64| m / (ACC * h * h); let inert = |x: &[Vec3d], y: &[Vec3d], fs: &[Vec3d], ms: &[f64]| -> f64 { let mut e = 0.0; for i in 0..m { e += 0.5 * c(ms[i]) * (x[i] - y[i]).norm2(); } for i in m..n { e -= fs[i].dot(x[i]); } e };
@@ -254,7 +302,7 @@ impl<B: StiffFF> StiffRelax<B> {
         let (mut tr, mut ct) = (VEC3D_ZERO, 0.0); if self.site.is_none() { for i in 0..m { let c = c(self.mass[i]); tr.add_mul(self.y[i] - self.x[i], c); ct += c; } tr.mul(1.0 / ct); } for i in 0..m { self.x[i].add(tr); self.x0[i].add(tr); }
         let mut phi = self.e_stiff + inert(&self.x, &self.y, &self.fs, &self.mass);
         for it in 0..self.cfg.n_inner {
-            self.chol.clear(); self.ff.add_stiffness(&mut self.chol); for i in 0..m { self.chol.add_diag(i, c(self.mass[i])); } if self.site.is_some() { for i in 0..m { self.chol.add_diag_block(i, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, self.kz[i]]); } } for i in m..n { self.chol.add_diag(i, 1e-3); }
+            self.chol.clear(); self.ff.add_stiffness(&mut self.chol); for i in 0..m { self.chol.add_diag(i, c(self.mass[i])); } if self.site.is_some() { for i in 0..na { self.chol.add_diag_block(i, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, self.kz[i]]); } } for i in m..n { self.chol.add_diag(i, 1e-3); }
             let pre = self.cfg.lin.0; if pre != Pre::Factor { if let Some(p) = &self.nb { p.add_diag(&mut self.chol); } } if pre == Pre::Jacobi { self.chol.diag_inv(&mut self.dinv); } else { self.chol.factor(); } self.count.factor += 1;
             for i in 0..m { self.r[i] = self.fh[i] - (self.x[i] - self.y[i]) * c(self.mass[i]); } for i in m..n { self.r[i] = self.fh[i] + self.fs[i]; }
             self.g.copy_from_slice(&self.r); self.solve(); let slope = dot(&self.g, &self.dx); if slope <= 0.0 { break; } // zero only at the exact minimum: the matrix is positive

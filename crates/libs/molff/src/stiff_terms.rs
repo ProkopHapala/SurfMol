@@ -3,6 +3,8 @@
 use crate::raff::{eval_port_forces, solve_all_rotations, quat_rotate, RaffState, RaffTopology};
 use crate::stiff_relax::{add_gn, bind_term, code, StiffFF, Tables};
 use crate::uff::Uff;
+use crate::pn::PnSystem;
+use moltopo::params::Params;
 use numcore::math::block_chol::{BlockChol, Slot};
 use numtypes::{Mat3d, Quat4i, Vec3d, VEC3D_ZERO};
 
@@ -22,6 +24,7 @@ pub struct UffStiff {
     ka: Vec<f64>,                   // angle stiffness at its minimum
     pub hard: Vec<u32>, pub soft: Vec<u32>, // torsions
     sb: Vec<[Slot; 3]>, sa: Vec<[Slot; 6]>, sd: Vec<[Slot; 10]>, si: Vec<[Slot; 10]>, hb: Vec<u32>, // slots; index of each bond in hneigh
+    pn: Option<PnSystem>, // its sites are the last atoms of `uff`
 }
 impl UffStiff {
     /// `uff` with parameters set and neighbors baked. Torsions are stiff if those around one bond have together V n² > `k_tors` [eV/rad²]; sp3-sp3 bonds have 0.4, aromatic ones about 5.
@@ -34,8 +37,10 @@ impl UffStiff {
         let (hard, soft) = (0..da.len() as u32).filter(|&i| dp[i as usize][0] != 0.0).partition(|&i| sum[&key(&da[i as usize])] > k_tors);
         let mut hb = vec![u32::MAX; uff.nbonds as usize]; for (i, b) in neigh_bs.iter().enumerate() { for (k, &ib) in b.as_array().iter().enumerate() { if ib >= 0 && hb[ib as usize] == u32::MAX { hb[ib as usize] = (4 * i + k) as u32; } } } // seen from the lower atom
         assert!(!hb.contains(&u32::MAX), "UffStiff: bond missing in neighbor lists");
-        Self { ka, hard, soft, sb: Vec::new(), sa: Vec::new(), sd: Vec::new(), si: Vec::new(), hb, neighs: neighs.to_vec(), neigh_bs: neigh_bs.to_vec(), uff }
+        Self { ka, hard, soft, sb: Vec::new(), sa: Vec::new(), sd: Vec::new(), si: Vec::new(), hb, neighs: neighs.to_vec(), neigh_bs: neigh_bs.to_vec(), uff, pn: None }
     }
+    /// The same with sites of the hydrogen-bond model `pn` as particles on springs, see `pn/springs.rs`. `types`, `at`: as for `PnSystem::build`.
+    pub fn new_pn(uff: &Uff, neighs: &[Quat4i], neigh_bs: &[Quat4i], k_tors: f64, pn: &PnSystem, types: &[String], at: &Params) -> Self { let (u, g, gb) = pn.uff_with_sites(uff, neighs, neigh_bs, types, at); Self { pn: Some(pn.clone()), ..Self::new(u, &g, &gb, k_tors) } }
     fn dih(&self, i: u32) -> [usize; 4] { let q = self.uff.dih_atoms.as_slice()[i as usize]; [q.x as usize, q.y as usize, q.z as usize, q.w as usize] }
     fn inv(&self, i: usize) -> [usize; 4] { let q = self.uff.inv_atoms.as_slice()[i]; [q.x as usize, q.y as usize, q.z as usize, q.w as usize] }
     fn ang(&self, i: usize) -> [usize; 3] { let a = self.uff.ang_atoms.as_slice()[i]; [a[0] as usize, a[1] as usize, a[2] as usize] }
@@ -43,7 +48,9 @@ impl UffStiff {
 }
 impl StiffFF for UffStiff {
     fn boxed_clone(&self) -> Box<dyn StiffFF> { Box::new(self.clone()) }
-    fn natoms(&self) -> usize { self.uff.natoms as usize }
+    fn natoms(&self) -> usize { self.uff.natoms as usize - self.nsites() }
+    fn nsites(&self) -> usize { self.pn.as_ref().map_or(0, |p| p.nsites()) }
+    fn init_units(&self, x: &[Vec3d], u: &mut [Vec3d]) { match &self.pn { Some(p) => p.place_sites(x, u), None => assert!(u.is_empty(), "UffStiff::init_units: {} nodes after the atoms, UFF has none", u.len()) } }
     fn pairs(&self) -> Vec<(u32, u32)> {
         let mut p = Vec::new(); let mut all = |a: &[usize]| for i in 0..a.len() { for j in 0..i { p.push((a[i] as u32, a[j] as u32)); } };
         for b in self.uff.bon_atoms.as_slice() { all(&[b[0] as usize, b[1] as usize]); } for i in 0..self.uff.nangles as usize { all(&self.ang(i)); } for &i in &self.hard { all(&self.dih(i)); } for i in 0..self.uff.ninversions as usize { all(&self.inv(i)); } p
@@ -53,7 +60,7 @@ impl StiffFF for UffStiff {
         self.sa = (0..self.uff.nangles as usize).map(|i| bind_term(c, &self.ang(i))).collect(); self.sd = self.hard.iter().map(|&i| bind_term(c, &self.dih(i))).collect(); self.si = (0..self.uff.ninversions as usize).map(|i| bind_term(c, &self.inv(i))).collect();
     }
     fn eval_stiff(&mut self, x: &[Vec3d], f: &mut [Vec3d]) -> f64 {
-        let mut e = 0.0; for i in 0..self.natoms() { e += self.uff.eval_atom_bonds(i, x, f, &self.neighs, &self.neigh_bs); }
+        let mut e = 0.0; for i in 0..self.nnodes() { e += self.uff.eval_atom_bonds(i, x, f, &self.neighs, &self.neigh_bs); }
         for i in 0..self.uff.nangles as usize { e += self.uff.eval_angle_prokop(i); let i0 = self.uff.i0ang as usize + 3 * i; for (k, a) in self.ang(i).into_iter().enumerate() { f[a].add(self.uff.fint.as_slice()[i0 + k]); } }
         for i in 0..self.uff.ninversions as usize { e += self.uff.eval_inversion_prokop(i); let i0 = self.uff.i0inv as usize + 4 * i; for (k, a) in self.inv(i).into_iter().enumerate() { f[a].add(self.uff.fint.as_slice()[i0 + k]); } }
         for t in 0..self.hard.len() { e += self.tors(self.hard[t], f); } e

@@ -7,7 +7,9 @@ use molff::mmffsp3::MmffSp3;
 use molff::raff::{RaffState, RaffTopology};
 use molff::stiff_relax::{PairFF, RelaxOut, SiteFF, Status, StiffCfg, StiffFF, StiffRelax};
 use molff::stiff_terms::{PortStiff, UffStiff};
-use numtypes::Vec3d;
+use molff::pn::{PnEnergy, PnParams, PnSystem};
+use moltopo::{assign_pn::{assign_pn_types, PnExtrapolated}, assign_uff::assign_uff_types};
+use numtypes::{Vec3d, VEC3D_ZERO};
 use surfff::{SurfaceFolded, SurfaceScratch};
 
 /// Surface as a stiff wall, without force clamping.
@@ -26,9 +28,31 @@ impl MolWorld {
     /// Rigid atoms with ports; their non-bonded parameters `topo.nb_params` are not used, but those in `nonbonded`.
     pub fn setup_relax_ports(&mut self, topo: RaffTopology, state: RaffState, cfg: StiffCfg) { self.setup_relax(BondedFFMode::Raff, Box::new(PortStiff::new(topo, state)), &[], cfg); }
     /// Any bonded forcefield; `u`: starting values of its unit vectors.
-    pub fn setup_relax(&mut self, mode: BondedFFMode, ff: Box<dyn StiffFF>, u: &[Vec3d], cfg: StiffCfg) {
-        let n = self.natoms(); let nb = self.nonbonded.as_ref().map(|nb| { let rc = nb.rcut2.sqrt(); PairFF::new(nb, if rc < 1e100 { rc } else { f64::INFINITY }) });
-        let mut x = self.dyn_atoms.apos()[..n].to_vec(); x.extend_from_slice(u); let mut s = StiffRelax::new(ff, nb, &x, &vec![MASS; n], cfg);
+    pub fn setup_relax(&mut self, mode: BondedFFMode, ff: Box<dyn StiffFF>, u: &[Vec3d], cfg: StiffCfg) { self.setup_relax_with(mode, ff, u, None, cfg) }
+    /// UFF or MMFFsp3 with the hydrogen-bond model of P. Nicolini (`molff::pn`) as the whole non-bonded interaction, instead of Lennard-Jones + Coulomb of `nonbonded`. Then `relax`, `relax_step`, `relax_replicas*`, `set_fixed` as usual.
+    /// Its dummy sites are particles of the solver on springs, behind the atoms; `dyn_atoms`, `ext` and the surface see only atoms, `relax_sites` returns the sites.
+    /// `types`: of the correction (O1, H7, ..), None: by `assign_pn_types`, then the atoms typed by extrapolation are returned; atoms without a type are an error. `q`: charges [e], point charges as in the fit. `at`: `load_mmff_params`; `pnp`: data/hbond_pn/EpairTypes.dat.
+    /// UFF takes the parameters now in `uff`. `nonbonded` is not used for atoms among each other, only for coefficients of a surface.
+    pub fn setup_relax_hbond(&mut self, mode: BondedFFMode, el: &[String], types: Option<&[String]>, q: &[f64], at: &Params, pnp: &PnParams, cfg: StiffCfg) -> Result<Vec<PnExtrapolated>, String> {
+        let n = self.natoms(); assert!(el.len() == n && q.len() == n && types.map_or(true, |t| t.len() == n), "MolWorld::setup_relax_hbond: {n} atoms, {} elements, {} charges, {:?} types", el.len(), q.len(), types.map(|t| t.len()));
+        let (ng, nbs) = (&self.dyn_atoms.neighs()[..n], &self.dyn_atoms.neigh_bs()[..n]); let (ty, extra) = match types { Some(t) => (t.to_vec(), Vec::new()), None => { let g: Vec<[i32; 4]> = ng.iter().map(|q| q.as_array()).collect(); assign_pn_types(el, &g, &assign_uff_types(el, &g))? } };
+        let bonds: Vec<[i32; 2]> = self.uff.bon_atoms.as_slice().iter().map(|b| [b[0], b[1]]).collect(); let pn = PnSystem::build(&ty, q, &bonds, at, pnp); let x = &self.dyn_atoms.apos()[..n];
+        let (ff, u): (Box<dyn StiffFF>, Vec<Vec3d>) = match mode {
+            BondedFFMode::Uff => { let f = UffStiff::new_pn(&self.uff, ng, nbs, K_TORS, &pn, &ty, at); let mut u = vec![VEC3D_ZERO; f.nnodes() - n]; f.init_units(x, &mut u); (Box::new(f), u) }
+            BondedFFMode::Mmff => { let (f, u) = MmffSp3::new_pn(el, &ty, x, ng, at, &pn); (Box::new(f), u) }
+            m => return Err(format!("MolWorld::setup_relax_hbond: {m:?} has no springs for the sites, only Uff and Mmff have")) };
+        self.setup_relax_with(mode, ff, &u, Some(pn), cfg); Ok(extra)
+    }
+    /// Sites of the hydrogen-bond model where the solver has them; empty without it.
+    pub fn relax_sites(&self) -> &[Vec3d] { match (&self.relaxer, &self.pn) { (Some(s), Some(p)) => &s.x[p.0.nreal..p.0.reqs.len()], _ => &[] } }
+    /// Bonded energy (with springs of the sites) and terms of the hydrogen-bond model at `dyn_atoms`, forces are added to them. The non-bonded part does not go through the solver: `PnSystem::eval_particles`. Sites are where the solver has them; if somebody else moved the atoms, at their ideal positions.
+    pub fn eval_hbond(&mut self) -> (f64, PnEnergy) {
+        let n = self.natoms(); let (p, w) = self.pn.as_mut().expect("MolWorld::eval_hbond: call setup_relax_hbond first"); let s = self.relaxer.as_mut().expect("MolWorld::eval_hbond: no relaxer"); let m = p.reqs.len(); let apos = &self.dyn_atoms.atoms.apos.as_slice()[..n]; let f = &mut self.dyn_atoms.fapos.as_mut_slice()[..n];
+        if s.x[..n] != *apos { s.set_atoms(apos); } let eb = s.eval_bonded(apos, f); w.x.copy_from_slice(&s.x[..m]); w.f.fill(VEC3D_ZERO); let e = p.eval_particles(&w.x, &mut w.f); for (f, g) in f.iter_mut().zip(&w.f) { f.add(*g); } (eb, e)
+    }
+    fn setup_relax_with(&mut self, mode: BondedFFMode, ff: Box<dyn StiffFF>, u: &[Vec3d], pn: Option<PnSystem>, cfg: StiffCfg) {
+        let n = self.natoms(); let rc = self.nonbonded.as_ref().map(|nb| nb.rcut2.sqrt()).filter(|&rc| rc < 1e100).unwrap_or(f64::INFINITY); let nb = match &pn { Some(p) => Some(PairFF::new_pn(p, f64::INFINITY)), None => self.nonbonded.as_ref().map(|nb| PairFF::new(nb, rc)) }; // the fit has no cutoff of Coulomb and Morse
+        let mut x = self.dyn_atoms.apos()[..n].to_vec(); x.extend_from_slice(u); let m = n + ff.nsites(); let mut s = StiffRelax::new(ff, nb, &x, &vec![MASS; m], cfg); self.pn = pn.map(|p| { let w = p.scratch(); (p, w) });
         if let Some(surf) = &self.surface { let nb = self.nonbonded.as_ref().expect("MolWorld::setup_relax: a surface needs `nonbonded`, which holds its coefficients plqs"); let plqs = crate::mol_world::surf_plqs(surf, nb)[..n].to_vec(); assert!(plqs.iter().any(|p| p[0] != 0.0), "MolWorld::setup_relax: plqs are all zero, call nonbonded.make_plqs"); s.site = Some(Box::new(SurfSite { scratch: SurfaceScratch::new(surf), surf: surf.clone(), plqs })); }
         self.bonded_mode = mode; self.relaxer = Some(s); self.relax_pool.clear();
         #[cfg(feature = "opencl")] { self.relax_gpu = None; } // it has the old parameters
@@ -36,14 +60,14 @@ impl MolWorld {
     /// One large step. `ext`: additional soft forces on atoms (tip, mouse): adds forces, returns energy.
     pub fn relax_step(&mut self, ext: &mut impl FnMut(&[Vec3d], &mut [Vec3d]) -> f64) -> Status {
         let n = self.natoms(); let s = self.relaxer.as_mut().expect("MolWorld::relax_step: call setup_relax_uff, _mmff or _ports first");
-        assert!(s.nb.is_some() == self.nonbonded.is_some() && s.site.is_some() == self.surface.is_some(), "MolWorld::relax_step: nonbonded or surface switched on or off after setup_relax: solver {} {}, world {} {}", s.nb.is_some(), s.site.is_some(), self.nonbonded.is_some(), self.surface.is_some());
+        assert!((self.pn.is_some() || s.nb.is_some() == self.nonbonded.is_some()) && s.site.is_some() == self.surface.is_some(), "MolWorld::relax_step: nonbonded or surface switched on or off after setup_relax: solver {} {}, world {} {}", s.nb.is_some(), s.site.is_some(), self.nonbonded.is_some(), self.surface.is_some());
         if s.x[..n] != self.dyn_atoms.apos()[..n] { s.set_atoms(&self.dyn_atoms.apos()[..n]); } // somebody else moved the atoms
         let st = s.step(ext); self.dyn_atoms.apos_mut()[..n].copy_from_slice(&s.x[..n]); for (i, f) in self.dyn_atoms.fapos_mut()[..n].iter_mut().enumerate() { *f = s.fs[i] + s.fh[i]; } st
     }
     /// Steps until the largest force is below `fconv` [eV/Å]; check `converged`. Velocities of `dyn_atoms` are zero at the end.
     pub fn relax(&mut self, fconv: f64, nmax: usize, ext: &mut impl FnMut(&[Vec3d], &mut [Vec3d]) -> f64) -> Status {
         assert!(nmax > 0, "MolWorld::relax: nmax=0"); let mut st = self.relax_step(ext); for _ in 1..nmax { if st.fmax < fconv { break; } st = self.relax_step(ext); } st.converged = st.fmax < fconv; self.dyn_atoms.clean_velocity();
-        let nc = self.relaxer.as_ref().unwrap().nb.as_ref().map_or(0, |p| p.n_core); if nc > 0 { eprintln!("MolWorld::relax: {nc} pairs of atoms still overlap (r < 0.6 R0), result is not a minimum of the real potential: E {:.6} fmax {:.2e}", st.e, st.fmax); st.converged = false; } st
+        let nc = self.relaxer.as_ref().unwrap().nb.as_ref().map_or(0, |p| p.n_core); if nc > 0 { eprintln!("MolWorld::relax: {nc} pairs of atoms still overlap (r < 0.6 R0, with the hydrogen-bond model r < 0.5 Å), result is not a minimum of the real potential: E {:.6} fmax {:.2e}", st.e, st.fmax); st.converged = false; } st
     }
     /// Prepare `relax_replicas_cpu` with `nt` threads (0: all of the machine): one copy of `relaxer` per thread, as it is now, with fixed atoms and settings; call it again after any change of them.
     pub fn setup_relax_cpu(&mut self, nt: usize) {

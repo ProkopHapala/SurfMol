@@ -83,8 +83,10 @@ N6     N      N      *      3  0   1   0   0.685     1.8300    0.002992123   -0.
 N7     N      N      *      3  0   1   0   0.685     1.8300    0.002992123   -0.1       0.0        111.2         0.0   7.43  1.6 1.0 0.9 # N_2
 O1     O      O      E_O1   2  2   0   0   0.658     1.7500    0.002601846   -0.1       0.0        104.51      -37.745 5.99  1.6 1.0 0.4 # O_3
 O2     O      O      E_O2   2  2   0   0   0.658     1.7500    0.002601846   -0.1       0.0        104.51      -37.745 5.99  1.6 1.0 0.4 # O_3
-O3     O      O      E_O3   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 0.0 # O_2
-O4     O      O      E_O4   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 0.0 # O_2
+# O3, O4 Kpp 0.0 -> 2.0 = value of C_2 (2026-12-30, decision of the user; SurfMol only, FireCore and Paolo's table have 0.0): with 0 nothing couples the pi vector of a carbonyl O to that of its C,
+# so the O and both its lone-pair sites turn freely about C=O in MMFFsp3 (formic acid dimer: sites 26 deg off, free thymine C=O 91 deg). With 2.0 the C=O pi-pi constant 3*sqrt(Kpp_O*Kpp_C) equals that of C=C. Not fitted.
+O3     O      O      E_O3   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 2.0 # O_2
+O4     O      O      E_O4   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 2.0 # O_2
 O5     O      O      E_O5   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 0.0 # O_2
 O6     O      O      E_O6   2  2   1   0   0.634     1.7500    0.002601846   -0.1       0.0        120.0         0.0   8.02  1.6 1.0 0.0 # O_2
 ### H types
